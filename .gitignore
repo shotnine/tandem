@@ -1,0 +1,9 @@
+xtool/
+.build/
+Dev/.build/
+*.ipa
+notes.md
+.swiftpm/
+__pycache__/
+.bsp/
+.venv/
