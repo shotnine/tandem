@@ -40,6 +40,13 @@ do {
     case "flatten": try save(PDFTools.flatten(pdf(a[2])))
     case "fdf": try save(PDFTools.fdf(pdf(a[2])))
     case "fillfdf": try save(PDFTools.fill(pdf(a[2]), PDFTools.parseFDF(Data(contentsOf: u(a[3])))))
+    case "tags": let t = AudioTags.read(u(a[1])); for k in AudioTags.Key.allCases where !t[k].isEmpty { print("\(k.rawValue)=\(t[k])") }; print("picture=\(t.picture?.count ?? 0)")
+    case "settag": var t = AudioTags.read(u(a[1])); t[AudioTags.Key(rawValue: a[2])!] = a[3]; guard try t.write(to: u(a[1])) else { throw TandemError("no tags in this format") }
+    case "copytags": guard try AudioTags.read(u(a[1])).write(to: u(a[2])) else { throw TandemError("no tags in this format") }
+    case "data":
+        let d = try Data(contentsOf: u(a[2]))
+        switch a[3] { case "csvjson": try save(DataConvert.csvToJSON(d)); case "jsoncsv": try save(DataConvert.jsonToCSV(d)); case "plistjson": try save(DataConvert.plistToJSON(d)); case "jsonplist": try save(DataConvert.jsonToPlist(d))
+        default: try save(Data(DataConvert.markdownToHTML(DataConvert.text(d), title: "T").utf8)) }
     default: throw TandemError("unknown command")
     }
 } catch { FileHandle.standardError.write(Data("error: \(error.localizedDescription)\n".utf8)); exit(1) }
