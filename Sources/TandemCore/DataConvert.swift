@@ -129,9 +129,9 @@ public enum DataConvert {
     }
 }
 
-/// Puts an XMP packet into a PNG, replacing the one that is there. The picture data stays as it is.
+/// Puts an XMP packet into a PNG, replacing the one that is there, and takes texts out of its EXIF block. The picture data stays as it is.
 public enum PNGText {
-    public static func setXMP(_ xmp: Data, in png: Data) -> Data? {
+    public static func setXMP(_ xmp: Data, in png: Data, dropping tags: Set<Int> = []) -> Data? {
         guard png.count > 40, png.sub(0, 8) == Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) else { return nil }
         let key = Data("XML:com.adobe.xmp".utf8) + Data([0])
         func chunk(_ kind: String, _ body: Data) -> Data {
@@ -141,10 +141,36 @@ public enum PNGText {
         while p + 12 <= png.count {
             let n = png.be32(p), kind = png.sub(p + 4, 4)
             guard p + 12 + n <= png.count else { return nil }
-            if !(kind == Data("iTXt".utf8) && n >= key.count && png.sub(p + 8, key.count) == key) { out.append(png.sub(p, 12 + n)) }
+            // The older text fields say the same as the packet, so stale copies go too.
+            let isText = ["iTXt", "tEXt", "zTXt"].contains { Data($0.utf8) == kind }
+            let stale = isText && ([key] + ["Title", "Author", "Description", "Copyright"].map { Data($0.utf8) + Data([0]) }).contains { n >= $0.count && png.sub(p + 8, $0.count) == $0 }
+            if kind == Data("eXIf".utf8), !tags.isEmpty { out.append(chunk("eXIf", without(tags, png.sub(p + 8, n)))) }
+            else if !stale { out.append(png.sub(p, 12 + n)) }
             if kind == Data("IHDR".utf8) { out.append(chunk("iTXt", key + Data(count: 4) + xmp)) }   // no compression, no language
             p += 12 + n
         }
         return out
+    }
+    /// Removes entries from the first directory of an EXIF block and blanks the texts they pointed to.
+    static func without(_ tags: Set<Int>, _ exif: Data) -> Data {
+        var d = [UInt8](exif)
+        guard d.count > 14, d[0] == d[1], d[0] == 0x4d || d[0] == 0x49 else { return exif }
+        let big = d[0] == 0x4d
+        func num(_ o: Int, _ n: Int) -> Int { (0..<n).reduce(0) { $0 << 8 | Int(d[o + (big ? $1 : n - 1 - $1)]) } }
+        let at = num(4, 4)
+        guard at + 2 <= d.count, case let count = num(at, 2), at + 6 + count * 12 <= d.count else { return exif }
+        var keep: [UInt8] = [], left = 0
+        for i in 0..<count {
+            let e = at + 2 + i * 12
+            if tags.contains(num(e, 2)), num(e + 2, 2) == 2 {
+                let n = num(e + 4, 4), o = num(e + 8, 4)
+                if n > 4, n <= d.count, o <= d.count - n { for k in o..<(o + n) { d[k] = 0 } }
+            } else { keep += d[e..<(e + 12)]; left += 1 }
+        }
+        keep += d[(at + 2 + count * 12)..<(at + 6 + count * 12)]   // where the next directory is
+        keep += [UInt8](repeating: 0, count: (count - left) * 12)
+        d.replaceSubrange((at + 2)..<(at + 6 + count * 12), with: keep)
+        d[at] = UInt8(big ? left >> 8 : left & 255); d[at + 1] = UInt8(big ? left & 255 : left >> 8)
+        return Data(d)
     }
 }

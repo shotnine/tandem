@@ -162,6 +162,9 @@ enum PDFImages {
     }()
     private func load(_ u: URL) async throws {
         web.navigationDelegate = self
+        // Documents are untrusted, and converting one shouldn't tell anybody: no pictures or styles from the internet.
+        guard let store = WKContentRuleListStore.default(), let block = try await store.compileContentRuleList(forIdentifier: "offline", encodedContentRuleList: #"[{"trigger":{"url-filter":"^(https?|wss?|ftp):"},"action":{"type":"block"}}]"#) else { throw TandemError("The converter couldn't start.") }
+        web.configuration.userContentController.add(block)
         let e = u.pathExtension.lowercased(), kind = Item.kind(u.lastPathComponent, folder: false)
         try await withCheckedThrowingContinuation { (k: CheckedContinuation<Void, Error>) in
             done = k
@@ -180,9 +183,8 @@ enum PDFImages {
     nonisolated func webView(_ w: WKWebView, didFinish n: WKNavigation!) { Task { @MainActor in finish(nil) } }
     nonisolated func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { Task { @MainActor in finish(e) } }
     nonisolated func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { Task { @MainActor in finish(e) } }
-    /// Documents are untrusted: nothing may be fetched from the internet while converting.
-    nonisolated func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        let s = a.request.url?.scheme ?? ""; decisionHandler(["file", "about", "data", "x-apple-ql-id", "x-apple-ql-id2", "blob"].contains(s) ? .allow : .cancel)
+    nonisolated func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        MainActor.assumeIsolated { let s = a.request.url?.scheme ?? ""; decisionHandler(["file", "about", "data", "x-apple-ql-id", "x-apple-ql-id2", "blob"].contains(s) ? .allow : .cancel) }
     }
 
     static func pdf(_ u: URL) async throws -> Data {
@@ -199,7 +201,7 @@ enum PDFImages {
         return d as Data
     }
     static func text(_ u: URL) async throws -> String {
-        let a = try NSAttributedString(data: Data(contentsOf: u), options: [.documentType: NSAttributedString.DocumentType.html, .characterEncoding: String.Encoding.utf8.rawValue], documentAttributes: nil)
-        return a.string
+        let p = PagePrinter(); try await p.load(u)
+        return try await p.web.evaluateJavaScript("document.body ? document.body.innerText : ''") as? String ?? ""
     }
 }

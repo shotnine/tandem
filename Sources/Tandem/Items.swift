@@ -65,13 +65,16 @@ struct Item: Identifiable, Hashable {
 /// An opened archive that a pane shows like a folder.
 final class ArchiveMount {
     let url: URL, reader: ArchiveReader
+    /// Tells whether the file changed since it was opened.
+    let stamp: String
+    static func stamp(_ u: URL) -> String { FileInfo(u, followLinks: true).map { "\($0.size)|\($0.modified.timeIntervalSince1970)" } ?? "" }
     var password: String?
     private var children: [String: [Item]] = [:]
     var canEdit: Bool { reader is ZipReader && ["zip", "cbz"].contains(url.pathExtension.lowercased()) }
     var isLocked: Bool { reader.entries.contains(where: \.isEncrypted) }
 
     init(url: URL) throws {
-        self.url = url
+        self.url = url; stamp = ArchiveMount.stamp(url)
         reader = try Archives.open(url)
         var seen = Set<String>()
         // Many archives don't list their folders, so missing ones are filled in.
@@ -170,25 +173,31 @@ enum Transfer {
         for s in items {
             try control.advance()
             if inside(dir, s) { throw TandemError("“\(s.lastPathComponent)” can't go into itself.") }
-            var d = dir.appendingPathComponent(s.lastPathComponent)
+            var d = dir.appendingPathComponent(s.lastPathComponent), replaced: URL?
             if move, d.standardizedFileURL == s.standardizedFileURL { continue }
             if FileNames.exists(d) {
                 switch clash {
                 case .skip: continue
-                case .replace where d.standardizedFileURL != s.standardizedFileURL: _ = try Trash.put(d)
+                case .replace where d.standardizedFileURL != s.standardizedFileURL:
+                    // Replacing the folder that holds the original would take the original away with it.
+                    if inside(s, d) { throw TandemError("“\(s.lastPathComponent)” is inside the folder it would replace. Nothing was replaced.") }
+                    replaced = try Trash.put(d)
                 default: d = FileNames.free(d)
                 }
             }
             control.detail = s.lastPathComponent
             var problem: NSError?, inner: Error?
             // Coordination makes iCloud and other providers fetch the file first.
-            NSFileCoordinator().coordinate(readingItemAt: s, options: move ? .forUploading.subtracting(.forUploading) : [], error: &problem) { src in
+            NSFileCoordinator().coordinate(readingItemAt: s, options: [], error: &problem) { src in
                 do {
                     if move { try FileManager.default.moveItem(at: src, to: d); try control.advance(1) }
                     else { do { try copyTree(src, d, control) } catch { try? FileManager.default.removeItem(at: d); throw error } }
                 } catch { inner = error }
             }
-            if let e = inner ?? problem { throw e }
+            if let e = inner ?? problem {
+                if let r = replaced, !FileNames.exists(d) { _ = try? Trash.restore(r) }
+                throw e
+            }
             done.append(Moved(from: s, to: d))
         }
         return done

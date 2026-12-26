@@ -24,10 +24,11 @@ for p in pics {
         await test("picture \(p.lastPathComponent) to \(f.rawValue)") { try ImageWork.convert(p, to: dst, format: f, quality: 0.9, maxSide: 0, keepInfo: true); return try ImageWork.info(dst).size == ImageWork.info(p).size }
         await test("  its details") {
             var i = try ImageWork.info(dst); i.date = Date(timeIntervalSince1970: 1_600_000_000); if f != .tiff { i.latitude = -33.5; i.longitude = 151.25 }; i.title = "Tïtle"; i.caption = "日本 text"; i.artist = "Me"; i.copyright = "(c)"; i.model = "Cam"; i.keywords = "a, b"
-            try ImageWork.write(i, to: dst); var j = try ImageWork.info(dst)
+            do { try ImageWork.write(i, to: dst) } catch { print("     setting:", error.localizedDescription); return false }; var j = try ImageWork.info(dst)
             if i != j { print("     want", i, "\n     got ", j); return false }
             j.latitude = nil; j.longitude = nil; j.caption = ""; try ImageWork.write(j, to: dst); let k = try ImageWork.info(dst)
             if j != k { print("     want", j, "\n     got ", k); return false }
+            if f != .tiff, try Data(contentsOf: dst).range(of: Data("日本".utf8)) != nil { print("     the removed caption is still in the file"); return false }
             let cl = extra.appendingPathComponent("clean-" + heic); try FileManager.default.copyItem(at: dst, to: cl); try ImageWork.write(.init(), to: cl, removeAll: true); let z = try ImageWork.info(cl)
             if !z.isClean { print("     left", z); return false }
             return true

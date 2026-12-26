@@ -48,7 +48,6 @@ import TandemCore
             case .archive(let u, let p): out.append((p.isEmpty ? u.lastPathComponent : (p as NSString).lastPathComponent, x))
             case .folder(let u): out.append((Places.shared.name(u), x))
             }
-            let here = location; _ = here
             switch x {
             case .trash: l = nil
             case .archive(let u, let p): l = p.isEmpty ? .folder(u.deletingLastPathComponent()) : .archive(u, (p as NSString).deletingLastPathComponent)
@@ -83,10 +82,11 @@ import TandemCore
             let r: Result<([Item], ArchiveMount?), Error> = await Task.detached(priority: .userInitiated) {
                 Result {
                     switch l {
-                    case .folder(let u), .archive(let u, _) where { if case .folder = l { true } else { false } }(): return (try Pane.list(u, hidden), nil)
+                    case .folder(let u): return (try Pane.list(u, hidden), nil)
                     case .trash: return (try Pane.list(Trash.dir, false), nil)
                     case .archive(let u, let p):
-                        let m = try open ?? ArchiveMount(url: u)
+                        // The other side, or another app, may have changed the archive meanwhile.
+                        let m = try open.flatMap { $0.stamp == ArchiveMount.stamp(u) ? $0 : nil } ?? ArchiveMount(url: u)
                         return (m.list(p), m)
                     case .folder(let u): return (try Pane.list(u, hidden), nil)
                     }
@@ -194,11 +194,14 @@ import TandemCore
             await before?.value
             if job.control.isCancelled { job.state = .cancelled; objectWillChange.send(); return }
             job.state = .running; objectWillChange.send()
-            let bg = UIApplication.shared.beginBackgroundTask(withName: title)
+            // Ending it in time matters: iOS closes apps that don't.
+            var bg = UIBackgroundTaskIdentifier.invalid
+            let end = { if bg != .invalid { UIApplication.shared.endBackgroundTask(bg); bg = .invalid } }
+            bg = UIApplication.shared.beginBackgroundTask(withName: title, expirationHandler: end)
             let r = await Task.detached(priority: .userInitiated) { () -> Result<Outcome, Error> in
                 do { return .success(try await work(job.control)) } catch { return .failure(error) }
             }.value
-            UIApplication.shared.endBackgroundTask(bg)
+            end()
             switch r {
             case .success(let o):
                 job.state = .done(o.message); show(Toast(text: o.message.isEmpty ? title : o.message, isError: false, undo: o.moved)); then?(o)
@@ -240,6 +243,7 @@ import TandemCore
     struct ShareItems: Identifiable { let id = UUID(); let urls: [URL] }
     enum SheetKind: Identifiable {
         case compress([Item], Pane), extract([Item], Pane), convert([URL], URL), pdf(URL), text(URL), tags([URL]), info(Item), rename(Item, Pane), newFolder(Pane), password(Pane, () -> Void), jobs, settings, merge([URL], URL)
+        var isFull: Bool { switch self { case .pdf, .text: true; default: false } }
         var id: String {
             switch self { case .compress: "compress"; case .extract: "extract"; case .convert: "convert"; case .pdf(let u): "pdf" + u.path; case .text(let u): "text" + u.path; case .tags: "tags"; case .info(let i): "info" + i.id
             case .rename: "rename"; case .newFolder: "newFolder"; case .password: "password"; case .jobs: "jobs"; case .settings: "settings"; case .merge: "merge" }
@@ -265,6 +269,17 @@ import TandemCore
     func fail(_ s: String) { jobs.show(.init(text: s, isError: true, undo: [])) }
 
     // MARK: Opening
+
+    /// A file another app asks to open. One that is already in reach is shown, others are copied in.
+    func arrive(_ u: URL) {
+        let p = u.standardizedFileURL.path
+        if ([Places.shared.home] + Places.shared.added.map(\.url)).contains(where: { p.hasPrefix($0.standardizedFileURL.path + "/") }), let i = FileInfo(u, followLinks: true) {
+            active.go(.folder(u.deletingLastPathComponent())); open(Item(url: u, info: i), in: active)
+        } else {
+            let dir = active.folder ?? Places.shared.home
+            active.go(.folder(dir)); take([u], into: dir)
+        }
+    }
 
     func open(_ i: Item, in p: Pane) {
         activate(p)

@@ -7,6 +7,9 @@ struct PDFToolSheet: View {
     let tool: PDFTool
     @ObservedObject var pdf: PDFStudio
     var body: some View {
+        content.alert("PDF", isPresented: Binding(get: { pdf.error != nil }, set: { if !$0 { pdf.error = nil } })) { Button("OK") {} } message: { Text(pdf.error ?? "") }
+    }
+    @ViewBuilder private var content: some View {
         switch tool {
         case .ranges: RangesTool(pdf: pdf)
         case .split: SplitTool(pdf: pdf)
@@ -28,7 +31,7 @@ struct RangesTool: View {
     @ObservedObject var pdf: PDFStudio
     @State private var text = ""
     var body: some View {
-        SmallSheet(title: "Arrange by Ranges", button: "Apply", ready: !text.isEmpty, go: { do { try pdf.arrange(text) } catch { pdf.error = error.localizedDescription } }) {
+        SmallSheet(title: "Arrange by Ranges", button: "Apply", ready: !text.isEmpty, go: { do { try pdf.arrange(text) } catch { pdf.tell(error.localizedDescription) } }) {
             Section { TextField("1-5 8 end-6", text: $text).font(.body.monospaced()).autocorrectionDisabled().textInputAutocapitalization(.never) } footer: {
                 Text("The new document has these pages, in this order.\n\n1-5  first five pages\nend-1  all, backwards\n1-endodd  odd pages\n1-end~4-6  all but 4 to 6\n3east  page 3, turned right\nr2  second to last page")
             }
@@ -55,7 +58,7 @@ struct SplitTool: View {
             let f = try PDFStudio.current(s), parts = try PDFTools.split(f, h)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             do { for p in parts { try PDFTools.arrange([f], p.pages).write(to: FileNames.free(dir.appendingPathComponent(p.name + ".pdf"))) } } catch { try? FileManager.default.removeItem(at: dir); throw error }
-        }) { Workspace.shared.refresh(); pdf.error = "The parts are in “\(dir.lastPathComponent)”." }
+        }) { Workspace.shared.refresh(); pdf.tell("The parts are in “\(dir.lastPathComponent)”.") }
     }
 }
 struct TextTool: View {
@@ -138,13 +141,13 @@ struct FormTool: View {
         }
         .task {
             let s = pdf.state
-            do { fields = try await Task.detached { PDFTools.fields(try PDFStudio.current(s)) }.value; values = Dictionary(fields.map { ($0.name, $0.value) }, uniquingKeysWith: { a, _ in a }) } catch { pdf.error = error.localizedDescription }
+            do { fields = try await Task.detached { PDFTools.fields(try PDFStudio.current(s)) }.value; values = Dictionary(fields.map { ($0.name, $0.value) }, uniquingKeysWith: { a, _ in a }) } catch { pdf.tell(error.localizedDescription) }
             loaded = true
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { r in
             guard case .success(let u) = r else { return }
             let ok = u.startAccessingSecurityScopedResource(); defer { if ok { u.stopAccessingSecurityScopedResource() } }
-            do { for (k, v) in try PDFTools.parseFDF(Data(contentsOf: u)) where values[k] != nil { values[k] = v } } catch { pdf.error = error.localizedDescription }
+            do { for (k, v) in try PDFTools.parseFDF(Data(contentsOf: u)) where values[k] != nil { values[k] = v } } catch { pdf.tell(error.localizedDescription) }
         }
     }
     private func title(_ f: PDFField) -> String { (f.label.isEmpty ? f.name : f.label) + (f.required ? " *" : "") }
@@ -160,7 +163,7 @@ struct FormTool: View {
     private func go() { let old = Dictionary(fields.map { ($0.name, $0.value) }, uniquingKeysWith: { a, _ in a }), new = values.filter { old[$0.key] != $0.value }, f = flat; if new.isEmpty, !f { return }; pdf.apply { try PDFTools.fill($0, new, flatten: f) } }
     private func export() {
         let u = FileNames.free(pdf.url.deletingPathExtension().appendingPathExtension("fdf")), v = values
-        pdf.work({ s in try PDFTools.fdf(PDFFile(data: PDFTools.fill(PDFStudio.current(s), v))).write(to: u) }) { Workspace.shared.refresh(); pdf.error = "Saved as “\(u.lastPathComponent)”." }
+        pdf.work({ s in try PDFTools.fdf(PDFFile(data: PDFTools.fill(PDFStudio.current(s), v))).write(to: u) }) { Workspace.shared.refresh(); pdf.tell("Saved as “\(u.lastPathComponent)”.") }
     }
 }
 

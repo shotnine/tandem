@@ -66,10 +66,13 @@ import UniformTypeIdentifiers
         return isWhole(s) ? try PDFTools.resave(s.sources[0].file, options: o) : try PDFTools.arrange(s.sources.map(\.file), pages(s), options: o)
     }
 
+    /// Shows a message once a closing sheet is out of the way.
+    func tell(_ s: String) { Task { try? await Task.sleep(for: .milliseconds(650)); error = s } }
+
     func work(_ body: @escaping @Sendable (State) throws -> Void, then: (() -> Void)? = nil) {
         let s = state; busy = true
         Task {
-            do { try await Task.detached(priority: .userInitiated) { try body(s) }.value; busy = false; then?() } catch { busy = false; self.error = error.localizedDescription }
+            do { try await Task.detached(priority: .userInitiated) { try body(s) }.value; busy = false; then?() } catch { busy = false; tell(error.localizedDescription) }
         }
     }
     /// Runs a tool on the current document and continues with its result.
@@ -79,7 +82,7 @@ import UniformTypeIdentifiers
             do {
                 let n = try await Task.detached(priority: .userInitiated) { try PDFStudio.source(tool(PDFStudio.current(s)), s.sources[0].name) }.value
                 busy = false; replace(n)
-            } catch { busy = false; self.error = error.localizedDescription }
+            } catch { busy = false; tell(error.localizedDescription) }
         }
     }
     private func replace(_ n: Source) {
@@ -123,13 +126,17 @@ import UniformTypeIdentifiers
 
     func save(copy: Bool, then: @escaping () -> Void) {
         let u = copy ? FileNames.free(url.deletingLastPathComponent().appendingPathComponent(FileNames.withoutExtension(url.lastPathComponent) + " edited.pdf")) : url
-        work({ s in try PDFStudio.render(s, protect: true).write(to: u, options: .atomic) }) { [self] in if !copy { changed = false }; Workspace.shared.refresh(); then() }
+        let s0 = state
+        work({ s in try PDFStudio.render(s, protect: true).write(to: u, options: .atomic) }) { [self] in if copy { tell("Saved as “\(u.lastPathComponent)”.") } else { changed = false; wasProtected = s0.protection != nil }; Workspace.shared.refresh(); then() }
     }
-    private static let cache: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.countLimit = 300; return c }()
+    nonisolated(unsafe) private static let cache: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.countLimit = 300; return c }()
+    /// PDFKit doesn't promise to draw one document from several threads at once.
+    nonisolated private static let drawing = NSLock()
     nonisolated static func image(_ s: Source, _ page: Int, turn: Int, side: CGFloat) -> UIImage? {
         let key = "\(ObjectIdentifier(s.doc).hashValue)|\(page)|\(turn)|\(side)" as NSString
         if let i = cache.object(forKey: key) { return i }
         guard let p = s.doc.page(at: page) else { return nil }
+        drawing.lock(); defer { drawing.unlock() }
         var i = p.thumbnail(of: CGSize(width: side, height: side), for: .cropBox)
         if turn != 0, let c = i.cgImage { i = UIImage(cgImage: c, scale: i.scale, orientation: turn == 90 ? .right : turn == 180 ? .down : .left) }
         cache.setObject(i, forKey: key); return i
@@ -150,6 +157,7 @@ struct PDFStudioView: View {
     @State private var password = ""
     @State private var askSave = false
     @State private var askUnprotected = false
+    @State private var asCopy = false
     @State private var insert = false
     @State private var markup: MarkupFile?
     @State private var columns = 110.0
@@ -173,11 +181,11 @@ struct PDFStudioView: View {
         .sheet(item: $tool) { PDFToolSheet(tool: $0, pdf: pdf) }
         .fullScreenCover(item: $markup) { m in MarkupView(url: m.url) { pdf.take($0) }.ignoresSafeArea() }
         .fileImporter(isPresented: $insert, allowedContentTypes: [.pdf, .image], allowsMultipleSelection: true) { r in if case .success(let u) = r { add(u) } }
-        .alert("PDF", isPresented: Binding(get: { pdf.error != nil && pdf.loaded || pdf.error != nil && pdf.needsPassword }, set: { if !$0 { pdf.error = nil } })) { Button("OK") {} } message: { Text(pdf.error ?? "") }
+        .alert("PDF", isPresented: Binding(get: { pdf.error != nil && tool == nil && (pdf.loaded || pdf.needsPassword) }, set: { if !$0 { pdf.error = nil } })) { Button("OK") {} } message: { Text(pdf.error ?? "") }
         .confirmationDialog("Save your changes?", isPresented: $askSave, titleVisibility: .visible) { Button("Save") { save(false, close: true) }; Button("Discard Changes", role: .destructive) { dismiss() } }
         .confirmationDialog("Save without the password?", isPresented: $askUnprotected, titleVisibility: .visible) {
             Button("Set a Password…") { tool = .protect }
-            Button("Save Without Password", role: .destructive) { pdf.save(copy: false) {} }
+            Button("Save Without Password", role: .destructive) { pdf.save(copy: asCopy) {} }
         } message: { Text("This PDF was protected. Changed files need their password set again.") }
     }
 
@@ -257,8 +265,8 @@ struct PDFStudioView: View {
     }
 
     private func save(_ copy: Bool, close: Bool) {
-        if !copy, pdf.wasProtected, pdf.state.protection == nil { askUnprotected = true; return }
-        pdf.save(copy: copy) { if close { dismiss() } else { ws.jobs.show(.init(text: "Saved", isError: false, undo: [])) } }
+        if pdf.wasProtected, pdf.state.protection == nil { asCopy = copy; askUnprotected = true; return }
+        pdf.save(copy: copy) { if close { dismiss() } }
     }
     private func add(_ urls: [URL]) {
         var new: [PDFStudio.Source] = []
@@ -270,7 +278,7 @@ struct PDFStudioView: View {
     }
     private func extract() {
         let chosen = pdf.selection, u = FileNames.free(pdf.url.deletingLastPathComponent().appendingPathComponent(FileNames.withoutExtension(pdf.url.lastPathComponent) + " pages.pdf"))
-        pdf.work({ s in try PDFTools.arrange(s.sources.map(\.file), PDFStudio.pages(PDFStudio.State(sources: s.sources, slots: s.slots.filter { chosen.contains($0.id) }))).write(to: u, options: .atomic) }) { ws.refresh(); pdf.error = "Saved as “\(u.lastPathComponent)”." }
+        pdf.work({ s in try PDFTools.arrange(s.sources.map(\.file), PDFStudio.pages(PDFStudio.State(sources: s.sources, slots: s.slots.filter { chosen.contains($0.id) }))).write(to: u, options: .atomic) }) { ws.refresh(); pdf.tell("Saved as “\(u.lastPathComponent)”.") }
     }
     private func startMarkup() {
         let u = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")

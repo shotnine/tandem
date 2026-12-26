@@ -138,8 +138,11 @@ enum ImageWork {
             guard CGImageDestinationCopyImageSource(d, s, [kCGImageDestinationMetadata: m, kCGImageDestinationMergeMetadata: false] as CFDictionary, &e) else {
                 e?.release(); throw TandemError("Details can't be changed in this picture format. Convert it to JPEG or HEIC first.")
             }
-            // ImageIO leaves the text details out of a PNG that also has a date or place.
-            if type as String == UTType.png.identifier, !removeAll, let x = CGImageMetadataCreateXMPData(m, nil) as Data?, let f = PNGText.setXMP(x, in: try Data(contentsOf: tmp)) { try f.write(to: tmp) }
+            // ImageIO loses some text details of a PNG, and brings removed ones back from its EXIF block.
+            if type as String == UTType.png.identifier, !removeAll, let x = CGImageMetadataCreateXMPData(m, nil) as Data? {
+                let gone = Set([(0x010e, new.caption), (0x010f, new.make), (0x0110, new.model), (0x013b, new.artist), (0x8298, new.copyright)].filter(\.1.isEmpty).map(\.0))
+                if let f = PNGText.setXMP(x, in: try Data(contentsOf: tmp), dropping: gone) { try f.write(to: tmp) }
+            }
             // Formats differ in what they keep, so the result is read back.
             let got = try info(tmp)
             if removeAll {

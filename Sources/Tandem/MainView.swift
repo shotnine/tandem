@@ -37,7 +37,8 @@ struct MainView: View {
         }
         .background(Color(.systemGroupedBackground))
         .safeAreaInset(edge: .bottom, spacing: 0) { VStack(spacing: 0) { ToastView(); JobStrip(); BottomBar(pane: ws.active, dual: $dual) } }
-        .sheet(item: $ws.sheet) { SheetContent(kind: $0) }
+        .sheet(item: Binding(get: { ws.sheet?.isFull == false ? ws.sheet : nil }, set: { if $0 == nil, ws.sheet?.isFull == false { ws.sheet = nil } })) { SheetContent(kind: $0) }
+        .fullScreenCover(item: Binding(get: { ws.sheet?.isFull == true ? ws.sheet : nil }, set: { if $0 == nil, ws.sheet?.isFull == true { ws.sheet = nil } })) { SheetContent(kind: $0) }
         .sheet(item: $ws.share) { ShareSheet(items: $0.urls) }
         .quickLookPreview($ws.preview)
         .confirmationDialog(ws.clash.map { $0.count == 1 ? "One item already exists there" : "\($0.count) items already exist there" } ?? "", isPresented: Binding(get: { ws.clash != nil }, set: { if !$0 { ws.clash = nil } }), titleVisibility: .visible, presenting: ws.clash) { c in

@@ -9,7 +9,7 @@ import TandemCore
         WindowGroup {
             MainView().environmentObject(ws).environmentObject(ws.jobs).environmentObject(Places.shared)
                 .preferredColorScheme(theme == 1 ? .light : theme == 2 ? .dark : nil)
-                .onOpenURL { ws.take([$0], into: ws.active.folder ?? .documentsDirectory) }
+                .onOpenURL { ws.arrive($0) }
                 .onChange(of: phase) { _, p in if p == .active { ws.refresh() } }
         }
     }
