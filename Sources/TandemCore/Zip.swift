@@ -21,6 +21,7 @@ public final class ZipReader: ArchiveReader {
         var end = -1, i = tail.count - 22
         while i >= 0 { if tail[i] == 0x50, tail.u32(i) == 0x06054b50 { end = i; break }; i -= 1 }
         guard end >= 0 else { throw TandemError("This isn't a zip file, or it is incomplete.") }
+        guard tail.u16(end + 4) == 0 || tail.u16(end + 4) == 0xffff else { throw TandemError("This zip is one part of several.") }
         var count = tail.u16(end + 10), size = tail.u32(end + 12), offset = tail.u32(end + 16)
         var endPos = length - tailSize + end
         if end >= 20, tail.u32(end - 20) == 0x07064b50 {
@@ -77,6 +78,8 @@ public final class ZipReader: ArchiveReader {
         }
     }
     deinit { try? file.close() }
+    /// Compression and encryption that only 7-Zip's engine reads.
+    var needsEngine: Bool { raws.contains { ($0.realMethod != 0 && $0.realMethod != 8) || $0.flags & 0x40 != 0 } }
 
     /// Streams the stored bytes of an entry as they are.
     func readPacked(_ r: Raw, _ sink: (Data) throws -> Void) throws {

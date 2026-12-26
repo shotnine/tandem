@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 /// One row in a pane: a file on disk or an entry in an archive.
 struct Item: Identifiable, Hashable {
-    enum Kind { case folder, archive, pdf, image, video, audio, text, document, other }
+    enum Kind { case folder, archive, pdf, image, video, audio, text, document, model, other }
     let id: String            // full path, or the path inside the archive
     let name: String
     let url: URL?             // nil inside an archive
@@ -20,8 +20,9 @@ struct Item: Identifiable, Hashable {
     static func kind(_ name: String, folder: Bool) -> Kind {
         if folder { return .folder }
         let e = (name as NSString).pathExtension.lowercased()
-        if Archives.canOpen(name), e != "epub" { return .archive }
+        if Archives.canOpen(name) { return .archive }
         if e == "pdf" { return .pdf }
+        if e == "stl" { return .model }
         if ["csv", "json", "plist", "md", "markdown", "txt", "log", "xml", "yaml", "yml", "html", "htm", "css", "js", "ts", "py", "swift", "sh", "ini", "conf", "toml", "srt", "vtt", "lrc", "cue", "m3u", "m3u8", "tsv", "fdf", "c", "h", "java", "rs", "go"].contains(e) { return .text }
         if ["flac", "m4a", "mp3", "wav", "aiff", "aif", "caf", "aac", "ogg", "opus", "alac"].contains(e) { return .audio }
         guard let t = UTType(filenameExtension: e) else { return .other }
@@ -35,12 +36,12 @@ struct Item: Identifiable, Hashable {
     var symbol: String {
         switch kind {
         case .folder: "folder.fill"; case .archive: "archivebox.fill"; case .pdf: "doc.richtext.fill"; case .image: "photo.fill"; case .video: "film.fill"
-        case .audio: "music.note"; case .text: "doc.plaintext.fill"; case .document: "doc.fill"; case .other: "doc.fill"
+        case .audio: "music.note"; case .text: "doc.plaintext.fill"; case .document: "doc.fill"; case .model: "cube.fill"; case .other: "doc.fill"
         }
     }
     var color: Color {
         switch kind {
-        case .folder: .blue; case .archive: .brown; case .pdf: .red; case .image: .green; case .video: .purple; case .audio: .pink; case .text: .gray; case .document: .indigo; case .other: .gray
+        case .folder: .blue; case .archive: .brown; case .pdf: .red; case .image: .green; case .video: .purple; case .audio: .pink; case .text: .gray; case .document: .indigo; case .model: .teal; case .other: .gray
         }
     }
     var detail: String {
@@ -70,12 +71,18 @@ final class ArchiveMount {
     static func stamp(_ u: URL) -> String { FileInfo(u, followLinks: true).map { "\($0.size)|\($0.modified.timeIntervalSince1970)" } ?? "" }
     var password: String?
     private var children: [String: [Item]] = [:]
-    var canEdit: Bool { reader is ZipReader && ["zip", "cbz"].contains(url.pathExtension.lowercased()) }
+    let canEdit: Bool
+    /// Changing these may mean unpacking protected files first, which zips don't need.
+    var needsPasswordToEdit: Bool { isLocked && !(reader is ZipReader) }
+    /// An archive that was taken out of another one to look inside.
+    static func isTemporary(_ u: URL) -> Bool { u.standardizedFileURL.path.hasPrefix(FileManager.default.temporaryDirectory.standardizedFileURL.path) }
     var isLocked: Bool { reader.entries.contains(where: \.isEncrypted) }
 
-    init(url: URL) throws {
+    init(url: URL, password: String? = nil) throws {
         self.url = url; stamp = ArchiveMount.stamp(url)
-        reader = try Archives.open(url)
+        let r = try Archives.open(url, password: password)
+        reader = r; self.password = password
+        canEdit = !ArchiveMount.isTemporary(url) && Archives.canEdit(url, r)
         var seen = Set<String>()
         // Many archives don't list their folders, so missing ones are filled in.
         func folder(_ path: String) {

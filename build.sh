@@ -19,5 +19,9 @@ if [[ "${1:-}" != "--same" ]]; then
 fi
 echo "Building Tandem $ver ($build)…"
 xtool dev build --ipa -c release
+# Without this many start-up functions, 7-Zip's formats are missing and archives wouldn't open.
+bin=$(mktemp); unzip -p xtool/Tandem.ipa Payload/Tandem.app/Tandem >"$bin"
+starts=$(llvm-objdump --macho --section-headers "$bin" | awk '$2=="__init_offsets"{print strtonum("0x"$3)/4}'); rm "$bin"
+[[ ${starts:-0} -ge 60 ]] || { echo "7-Zip's formats weren't linked (${starts:-0} start-up functions)"; exit 1; }
 cp xtool/Tandem.ipa "xtool/Tandem-$ver.ipa"
 echo "Wrote xtool/Tandem-$ver.ipa"

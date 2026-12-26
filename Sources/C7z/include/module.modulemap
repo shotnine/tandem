@@ -1,0 +1,4 @@
+module C7z {
+    header "c7z.h"
+    export *
+}

@@ -11,6 +11,7 @@ struct SheetContent: View {
         case .convert(let u, let d): ConvertSheet(urls: u, dir: d)
         case .merge(let u, let d): MergeSheet(urls: u, dir: d)
         case .pdf(let u): PDFStudioView(url: u).interactiveDismissDisabled()
+        case .model(let u): ModelView(url: u)
         case .text(let u): TextEditorView(url: u)
         case .tags(let u): MetadataView(urls: u)
         case .info(let i): InfoSheet(item: i)
@@ -68,41 +69,58 @@ struct PasswordSheet: View {
         }.presentationDetents([.height(220), .medium])
     }
     private func check() {
-        guard let m = pane.mount, let e = m.reader.entries.filter({ $0.isEncrypted && !$0.isDirectory }).min(by: { $0.packedSize < $1.packedSize }) else { return dismiss() }
         let pw = text
-        Task {
-            do { try await Task.detached { try m.reader.read(e, password: pw) { _ in } }.value; m.password = pw; dismiss(); try? await Task.sleep(for: .milliseconds(400)); then() }
-            catch { wrong = true }
-        }
+        Task { do { try await pane.unlock(pw); dismiss(); try? await Task.sleep(for: .milliseconds(400)); then() } catch { wrong = true } }
     }
 }
 
 struct CompressSheet: View {
     let items: [Item], pane: Pane
-    enum Kind: String, CaseIterable, Identifiable { case zip = "Zip", tgz = "Tar.gz", tar = "Tar"; var id: String { rawValue }; var ext: String { self == .zip ? "zip" : self == .tar ? "tar" : "tar.gz" } }
     @State private var name = ""
-    @State private var kind = Kind.zip
+    @AppStorage("archiveKind") private var kind = ArchiveKind.zip
     @State private var password = ""
-    @State private var level = 6.0
+    @State private var hideNames = false
+    @State private var level = 6
     @State private var across = false
     @EnvironmentObject var ws: Workspace
+    private var kinds: [ArchiveKind] { ArchiveKind.allCases.filter { !$0.isSingle || (items.count == 1 && !items[0].isFolder) } }
+    private var chosen: ArchiveKind { kinds.contains(kind) ? kind : .zip }
+    private func title(_ k: ArchiveKind) -> String {
+        switch k { case .zip: "Zip"; case .sevenZip: "7z"; case .tar: "Tar"; case .tarGz: "Tar.gz"; case .tarXz: "Tar.xz"; case .tarBz2: "Tar.bz2"; case .wim: "WIM"; case .gz: "Gzip"; case .xz: "XZ"; case .bz2: "Bzip2" }
+    }
+    private var note: String {
+        switch chosen {
+        case .zip: "Opens everywhere."
+        case .sevenZip, .tarXz, .xz: "Usually the smallest, but slower to make."
+        case .tar, .wim: "Keeps files together without making them smaller."
+        default: "Common on Linux and servers."
+        }
+    }
     var body: some View {
         SmallSheet(title: "Compress \(items.count.items)", button: "Compress", ready: !name.isEmpty && !name.contains("/"), go: go) {
-            Section { TextField("Name", text: $name).autocorrectionDisabled(); Picker("Format", selection: $kind) { ForEach(Kind.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented) }
-            if kind == .zip {
-                Section { SecureField("Password (optional)", text: $password).textContentType(.newPassword) } footer: { Text("Protected zips use AES-256. File names stay visible.") }
-                Section { Picker("Compression", selection: $level) { Text("None").tag(0.0); Text("Fast").tag(1.0); Text("Normal").tag(6.0); Text("Smallest").tag(9.0) } }
+            Section {
+                TextField("Name", text: $name).autocorrectionDisabled()
+                Picker("Format", selection: Binding(get: { chosen }, set: { kind = $0 })) { ForEach(kinds) { Text(title($0)).tag($0) } }
+            } footer: { Text(note) }
+            if chosen.hasPassword {
+                Section {
+                    SecureField("Password (optional)", text: $password).textContentType(.newPassword)
+                    if chosen == .sevenZip { Toggle("Hide file names too", isOn: $hideNames).disabled(password.isEmpty) }
+                } footer: { Text(chosen == .zip ? "Uses AES-256. File names stay visible." : "Uses AES-256.") }
             }
+            if chosen.hasLevel { Section { Picker("Compression", selection: $level) { if chosen == .zip || chosen == .sevenZip { Text("None").tag(0) }; Text("Fast").tag(1); Text("Normal").tag(6); Text("Smallest").tag(9) } } }
             if ws.opposite(pane).folder != nil { Toggle("Save on the other side", isOn: $across) }
         }.onAppear { if name.isEmpty { name = items.count == 1 ? FileNames.withoutExtension(items[0].name) : pane.trail.last?.name ?? "Archive" } }
     }
     private func go() {
-        let urls = items.compactMap(\.url)
+        let urls = items.compactMap(\.url), k = chosen
         guard let dir = across ? ws.opposite(pane).folder : pane.folder else { return }
-        let dst = FileNames.free(dir.appendingPathComponent(name + "." + kind.ext)), k = kind, pw = password, l = Int(level)
+        let base = k.isSingle ? items[0].name : name   // "notes.txt.xz" unpacks to "notes.txt"
+        let dst = FileNames.free(dir.appendingPathComponent((k.isSingle && name != FileNames.withoutExtension(items[0].name) ? name : base) + "." + k.ext))
+        let pw = password, hide = hideNames, l = level == 0 && !k.hasPassword ? 1 : level
         pane.isSelecting = false
         ws.jobs.run("Compressing", { c in
-            if k == .zip { try Archives.createZip(urls, at: dst, password: pw, level: l, control: c) } else { try Archives.createTar(urls, at: dst, gzip: k == .tgz, control: c) }
+            try Archives.create(k, urls, at: dst, password: pw, hideNames: hide, level: l, control: c)
             return .init(message: "Created “\(dst.lastPathComponent)” (\((FileInfo(dst)?.size ?? 0).formatted(.byteCount(style: .file))))", made: [dst])
         })
     }
@@ -125,7 +143,7 @@ struct ExtractSheet: View {
         guard let dir = across ? ws.opposite(pane).folder : pane.folder else { return }
         pane.isSelecting = false
         ws.jobs.run("Extracting \(urls.count == 1 ? "“\(urls[0].lastPathComponent)”" : urls.count.items)", { c in
-            let readers = try urls.map { try Archives.open($0) }
+            let readers = try urls.map { try Archives.open($0, password: pw, control: c) }
             c.total = readers.reduce(0) { $0 + $1.entries.reduce(0) { $0 + $1.size } }
             var made: [URL] = []
             for (u, r) in zip(urls, readers) {
@@ -255,6 +273,7 @@ struct InfoSheet: View {
     @State private var modified = Date()
     @State private var created = Date()
     @State private var loaded = false
+    @State private var mesh: STLMesh?
     @EnvironmentObject var ws: Workspace
     @Environment(\.dismiss) private var dismiss
     var body: some View {
@@ -267,6 +286,7 @@ struct InfoSheet: View {
                     if item.isFolder, item.url != nil { LabeledContent("Contains", value: count.items) }
                     if let e = item.entry { LabeledContent("Compressed", value: e.packedSize.formatted(.byteCount(style: .file))) }
                 }
+                if let mesh { Section { ModelNumbers(mesh: mesh) } header: { Text("Dimensions") } }
                 if item.url != nil, loaded {
                     Section("Dates") { DatePicker("Modified", selection: $modified); DatePicker("Created", selection: $created) }
                 } else if let m = item.modified { Section { LabeledContent("Modified", value: m.formatted()) } }
@@ -276,6 +296,7 @@ struct InfoSheet: View {
         .task {
             guard let u = item.url, let i = FileInfo(u) else { return }
             modified = i.modified; created = i.created; loaded = true
+            if item.kind == .model { mesh = try? await Task.detached { try ModelScene.load(u) }.value }
             if item.isFolder { let r = await Task.detached { (Transfer.size(u), Archives.collect([u]).count - 1) }.value; size = r.0; count = r.1 }
         }
     }
@@ -326,6 +347,7 @@ struct SettingsSheet: View {
     @AppStorage("showHidden") private var hidden = false
     @AppStorage("dragAction") private var drag = "move"
     @AppStorage("dual") private var dual = true
+    @AppStorage("importBar") private var importBar = true
     @State private var trash: Int64 = 0
     @State private var ask = false
     @EnvironmentObject var ws: Workspace
@@ -334,9 +356,10 @@ struct SettingsSheet: View {
         NavigationStack {
             Form {
                 Section { Picker("Appearance", selection: $theme) { Text("System").tag(0); Text("Light").tag(1); Text("Dark").tag(2) }; Toggle("Show both sides", isOn: $dual); Toggle("Show hidden files", isOn: $hidden).onChange(of: hidden) { ws.refresh() } }
+                Section { Toggle("Keep import buttons on screen", isOn: $importBar) } footer: { Text("Files, Folder and Photos stay at the bottom of each side, so you can keep adding. When off, they only show in empty folders and in the + menu.") }
                 Section { Picker("Dragging between folders", selection: $drag) { Text("Moves").tag("move"); Text("Copies").tag("copy") } } footer: { Text("Moves can be undone right afterwards.") }
                 Section { LabeledContent("Recently Deleted", value: trash.formatted(.byteCount(style: .file))); Button("Empty Now", role: .destructive) { ask = true }.disabled(trash == 0) } footer: { Text("Deleted items are removed for good after 30 days.") }
-                Section { LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") } footer: { Text("Tandem works on your device. Finding a place by name uses Apple Maps; nothing else is sent anywhere.") }
+                Section { LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") } footer: { Text("Tandem works on your device. Finding a place by name uses Apple Maps; nothing else is sent anywhere. Archives are handled by 7-Zip (www.7-zip.org), © Igor Pavlov, under the GNU LGPL, with the unRAR licence restriction for RAR.") }
             }.navigationTitle("Settings").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
                 .confirmationDialog("Delete everything in Recently Deleted for good?", isPresented: $ask, titleVisibility: .visible) { Button("Delete", role: .destructive) { for r in Trash.records() { try? Trash.deleteForever(Trash.dir.appendingPathComponent(r.file)) }; trash = 0; ws.refresh() } }
                 .task { trash = await Task.detached { Trash.records().reduce(0) { $0 + Transfer.size(Trash.dir.appendingPathComponent($1.file)) } }.value }
@@ -379,5 +402,5 @@ struct TextEditorView: View {
             } catch { problem = error.localizedDescription }
         }
     }
-    private func save() -> Bool { do { try Data(text.utf8).write(to: url, options: .atomic); saved = text; ws.refresh(); return true } catch { ws.fail(error.localizedDescription); return false } }
+    private func save() -> Bool { do { try Data(text.utf8).write(to: url, options: .atomic); saved = text; ws.saved(url); return true } catch { ws.fail(error.localizedDescription); return false } }
 }

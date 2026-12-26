@@ -98,6 +98,8 @@ struct PaneView: View {
     @State private var target = false
     @State private var addFolder = false
     @State private var importing = false
+    @State private var importsFolders = false
+    @AppStorage("importBar") private var importBar = true
     @State private var photos = false
     @State private var picked: [PhotosPickerItem] = []
     @State private var searching = false
@@ -110,13 +112,14 @@ struct PaneView: View {
             header
             if searching { SearchField(text: $pane.query) { searching = false; pane.query = "" } }
             content(list)
+            if pane.folder != nil, !pane.isSelecting, !searching, importBar || pane.items.isEmpty { importButtons }
         }
         .background(Color(.systemBackground)).clipShape(RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(target ? pane.color : isActive ? pane.color.opacity(0.75) : Color(.separator).opacity(0.5), lineWidth: target ? 3 : isActive ? 1.5 : 0.5).allowsHitTesting(false))
         .padding(.horizontal, 6).padding(.vertical, 2)
         .simultaneousGesture(TapGesture().onEnded { ws.activate(pane) })
         .onDrop(of: [.item, .fileURL], isTargeted: $target) { drop($0, nil) }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.item, .folder], allowsMultipleSelection: true) { r in
+        .fileImporter(isPresented: $importing, allowedContentTypes: importsFolders ? [.folder] : [.item], allowsMultipleSelection: true) { r in
             if case .success(let u) = r, let d = pane.folder { ws.take(u, into: d) }
         }
         .background(Color.clear.fileImporter(isPresented: $addFolder, allowedContentTypes: [.folder]) { r in
@@ -178,13 +181,35 @@ struct PaneView: View {
         Menu {
             Button("New Folder", systemImage: "folder.badge.plus") { ws.activate(pane); ws.sheet = .newFolder(pane) }
             Button("New Text File", systemImage: "square.and.pencil") { ws.activate(pane); ws.newText(in: pane) }
-            Button("Import Files…", systemImage: "square.and.arrow.down") { importing = true }
+            Button("Import Files…", systemImage: "square.and.arrow.down") { importsFolders = false; importing = true }
+            Button("Import Folders…", systemImage: "square.and.arrow.down.on.square") { importsFolders = true; importing = true }
             Button("Import Photos…", systemImage: "photo.on.rectangle") { photos = true }
+            Section { Toggle("Keep Import Buttons on Screen", isOn: $importBar) }
         } label: { Image(systemName: "plus").frame(width: 34, height: 40) }.disabled(pane.folder == nil).accessibilityLabel("Add")
     }
 
+    /// Stays after each import, so more can be added right away.
+    private var importButtons: some View {
+        HStack(spacing: 6) {
+            importButton("Files", "square.and.arrow.down", "Import files") { importsFolders = false; importing = true }
+            importButton("Folder", "folder.badge.plus", "Import folders") { importsFolders = true; importing = true }
+            importButton("Photos", "photo.on.rectangle", "Import photos") { photos = true }
+        }.padding(.horizontal, 8).padding(.vertical, 5).background(pane.color.opacity(0.05))
+    }
+    private func importButton(_ t: String, _ icon: String, _ label: String, _ go: @escaping () -> Void) -> some View {
+        Button { ws.activate(pane); go() } label: {
+            Label(t, systemImage: icon).font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity, minHeight: 34)
+                .foregroundStyle(pane.color).background(pane.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 9)).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(label)
+    }
+
     @ViewBuilder private func content(_ list: [Item]) -> some View {
-        if let p = pane.problem {
+        if pane.isSealed {
+            ContentUnavailableView { Label("Protected Archive", systemImage: "lock.fill") } description: { Text("Its file names are hidden until you enter the password.") } actions: {
+                Button("Enter Password") { ws.activate(pane); ws.sheet = .password(pane) {} }.buttonStyle(.borderedProminent)
+                Button("Go Back") { if pane.canGoBack { pane.goBack() } else { pane.go(.folder(places.home)) } }
+            }
+        } else if let p = pane.problem {
             ContentUnavailableView { Label("Can't Open This", systemImage: "exclamationmark.triangle") } description: { Text(p) } actions: { Button("Go Back") { if pane.canGoBack { pane.goBack() } else { pane.go(.folder(places.home)) } } }
         } else if list.isEmpty {
             if pane.isLoading { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
@@ -362,6 +387,7 @@ struct FileActions: View {
         Section {
             Button("Compress…", systemImage: "archivebox") { ws.sheet = .compress(items, pane) }
             if items.allSatisfy({ $0.kind == .archive }) { Button("Extract…", systemImage: "arrow.up.bin") { ws.sheet = .extract(items, pane) } }
+            if items.count == 1, [.document, .other].contains(items[0].kind) { Button("Open as Archive", systemImage: "archivebox") { ws.activate(pane); pane.go(.archive(urls[0], "")) } }
             if files.count == items.count, !Converter.targets(urls).isEmpty { Button("Convert…", systemImage: "arrow.triangle.2.circlepath") { ws.sheet = .convert(urls, dir) } }
             if files.count == items.count, items.allSatisfy({ Metadata.canEdit($0) }) { Button("Edit Metadata…", systemImage: "tag") { ws.sheet = .tags(urls) } }
             if items.count > 1, items.allSatisfy({ $0.kind == .pdf || $0.kind == .image }) { Button("Combine into One PDF…", systemImage: "doc.on.doc.fill") { ws.sheet = .merge(urls, dir) } }

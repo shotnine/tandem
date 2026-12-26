@@ -24,6 +24,7 @@ public final class JobControl: @unchecked Sendable {
     public var fraction: Double { locked { _total > 0 ? min(1, Double(_done) / Double(_total)) : 0 } }
     public func cancel() { locked { _cancelled = true } }
     public func setFraction(_ f: Double) { locked { if _total <= 0 { _total = 1000 }; _done = Int64(f * Double(_total)) } }
+    func setDone(_ n: Int64) { locked { _done = max(_done, n) } }
     /// Counts work and throws once the job is cancelled.
     public func advance(_ n: Int = 0) throws {
         if locked({ _done += Int64(n); return _cancelled }) { throw CancellationError() }
@@ -100,7 +101,7 @@ public enum FileNames {
         FileInfo(url) != nil
     }
     public static func compoundExtension(_ name: String) -> String {
-        if name.lowercased().hasSuffix(".tar.gz"), name.count > 7 { return String(name.suffix(6)) }
+        if let r = name.range(of: #"\.(tar\.(gz|xz|bz2|zst|lzma|z)|part\d+\.rar|[a-z0-9]{1,4}\.001)$"#, options: [.regularExpression, .caseInsensitive]), r.lowerBound > name.startIndex { return String(name[r].dropFirst()) }
         let e = (name as NSString).pathExtension
         return name.hasPrefix(".") && name.filter({ $0 == "." }).count == 1 ? "" : e
     }

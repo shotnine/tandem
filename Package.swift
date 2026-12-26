@@ -13,8 +13,15 @@ let package = Package(
     ],
     targets: [
         .systemLibrary(name: "CZ"),
-        .target(name: "TandemCore", dependencies: ["CZ"]),
+        // 7-Zip's engine with a small C interface.
+        .target(name: "C7z", exclude: ["DOC", "README.md"], publicHeadersPath: "include",
+                cSettings: [.define("NDEBUG"), .define("_REENTRANT"), .unsafeFlags(["-O2", "-w"])],
+                cxxSettings: [.define("NDEBUG"), .define("_REENTRANT"), .unsafeFlags(["-O2", "-w"])],
+                // Formats register themselves when the app starts. Nothing calls them by name, so the linker would leave them out.
+                linkerSettings: [.unsafeFlags(["-Xlinker", "-all_load"], .when(platforms: [.iOS]))]),
+        .target(name: "TandemCore", dependencies: ["CZ", "C7z"]),
         .target(name: "Tandem", dependencies: ["TandemCore"]),
     ],
-    swiftLanguageModes: [.v5]
+    swiftLanguageModes: [.v5],
+    cxxLanguageStandard: .gnucxx17
 )

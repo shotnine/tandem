@@ -11,7 +11,10 @@ import TandemCore
     @Published var query = ""
     @Published var problem: String?
     @Published private(set) var isLoading = false
-    @Published var askPassword = false
+    /// The archive hides even its file names until the password is known.
+    @Published private(set) var isSealed = false
+    /// Passwords typed since the app started, for both sides.
+    private static var passwords: [URL: String] = [:]
     private(set) var mount: ArchiveMount?
     private var back: [Location] = []
     private var watcher: DispatchSourceFileSystemObject?
@@ -28,14 +31,14 @@ import TandemCore
         if l == location { return }
         if remember { back.append(location); if back.count > 60 { back.removeFirst() } }
         if case .archive(let u, _) = l { if mount?.url != u { mount = nil } } else { mount = nil }
-        location = l; isSelecting = false; query = ""; items = []
+        location = l; isSelecting = false; query = ""; items = []; problem = nil; isSealed = false
         save(); reload(); watch()
     }
     func goBack() { if let l = back.popLast() { go(l, remember: false) } }
     var parent: Location? {
         switch location {
         case .trash: return nil
-        case .archive(let u, let p): return p.isEmpty ? .folder(u.deletingLastPathComponent()) : .archive(u, (p as NSString).deletingLastPathComponent)
+        case .archive(let u, let p): return p.isEmpty ? ArchiveMount.isTemporary(u) ? nil : .folder(u.deletingLastPathComponent()) : .archive(u, (p as NSString).deletingLastPathComponent)
         case .folder(let u): return Places.shared.isRoot(u) ? nil : .folder(u.deletingLastPathComponent())
         }
     }
@@ -50,7 +53,7 @@ import TandemCore
             }
             switch x {
             case .trash: l = nil
-            case .archive(let u, let p): l = p.isEmpty ? .folder(u.deletingLastPathComponent()) : .archive(u, (p as NSString).deletingLastPathComponent)
+            case .archive(let u, let p): l = p.isEmpty ? ArchiveMount.isTemporary(u) ? nil : .folder(u.deletingLastPathComponent()) : .archive(u, (p as NSString).deletingLastPathComponent)
             case .folder(let u): l = Places.shared.isRoot(u) || u.path == "/" ? nil : .folder(u.deletingLastPathComponent())
             }
         }
@@ -76,7 +79,7 @@ import TandemCore
 
     func reload() {
         load?.cancel()
-        let l = location, open = mount, hidden = UserDefaults.standard.bool(forKey: "showHidden")
+        let l = location, open = mount, known = { () -> String? in if case .archive(let u, _) = location { return Pane.passwords[u] }; return nil }(), hidden = UserDefaults.standard.bool(forKey: "showHidden")
         isLoading = items.isEmpty
         load = Task {
             let r: Result<([Item], ArchiveMount?), Error> = await Task.detached(priority: .userInitiated) {
@@ -86,7 +89,7 @@ import TandemCore
                     case .trash: return (try Pane.list(Trash.dir, false), nil)
                     case .archive(let u, let p):
                         // The other side, or another app, may have changed the archive meanwhile.
-                        let m = try open.flatMap { $0.stamp == ArchiveMount.stamp(u) ? $0 : nil } ?? ArchiveMount(url: u)
+                        let m = try open.flatMap { $0.stamp == ArchiveMount.stamp(u) ? $0 : nil } ?? ArchiveMount(url: u, password: known)
                         return (m.list(p), m)
                     case .folder(let u): return (try Pane.list(u, hidden), nil)
                     }
@@ -97,11 +100,22 @@ import TandemCore
             switch r {
             case .success(let (x, m)):
                 if let m { m.password = m.password ?? mount?.password; mount = m }
-                items = x; problem = nil
+                items = x; problem = nil; isSealed = false
                 selection.formIntersection(x.map(\.id))
-            case .failure(let e): items = []; problem = e.localizedDescription
+            case .failure(let e): items = []; problem = e.localizedDescription; isSealed = [.needsPassword, .wrongPassword].contains(e as? TandemError)
             }
         }
+    }
+    /// Tries a password on the archive shown here. Throws when it's wrong.
+    func unlock(_ pw: String) async throws {
+        guard case .archive(let u, _) = location else { return }
+        if let m = mount {
+            guard let e = m.reader.entries.filter({ $0.isEncrypted && !$0.isDirectory }).min(by: { $0.packedSize < $1.packedSize }) else { return }
+            try await Task.detached { try m.reader.read(e, password: pw) { _ in } }.value
+            m.password = pw
+        } else { mount = try await Task.detached { try ArchiveMount(url: u, password: pw) }.value }
+        Pane.passwords[u] = pw
+        if isSealed { isSealed = false; reload() }
     }
     func reopenArchive() { mount = nil; reload() }
     nonisolated private static func list(_ u: URL, _ hidden: Bool) throws -> [Item] {
@@ -238,14 +252,16 @@ import TandemCore
     @Published var clash: PendingTransfer?
     @Published var share: ShareItems?
     var dragged: (items: [Item], from: Pane)?
+    /// Where text files opened from archives came from.
+    private var origins: [URL: (archive: URL, folder: String, password: String?, pane: Pane)] = [:]
 
     struct PendingTransfer: Identifiable { let id = UUID(); let urls: [URL], dir: URL, move: Bool, count: Int }
     struct ShareItems: Identifiable { let id = UUID(); let urls: [URL] }
     enum SheetKind: Identifiable {
-        case compress([Item], Pane), extract([Item], Pane), convert([URL], URL), pdf(URL), text(URL), tags([URL]), info(Item), rename(Item, Pane), newFolder(Pane), password(Pane, () -> Void), jobs, settings, merge([URL], URL)
-        var isFull: Bool { switch self { case .pdf, .text: true; default: false } }
+        case compress([Item], Pane), extract([Item], Pane), convert([URL], URL), pdf(URL), model(URL), text(URL), tags([URL]), info(Item), rename(Item, Pane), newFolder(Pane), password(Pane, () -> Void), jobs, settings, merge([URL], URL)
+        var isFull: Bool { switch self { case .pdf, .text, .model: true; default: false } }
         var id: String {
-            switch self { case .compress: "compress"; case .extract: "extract"; case .convert: "convert"; case .pdf(let u): "pdf" + u.path; case .text(let u): "text" + u.path; case .tags: "tags"; case .info(let i): "info" + i.id
+            switch self { case .compress: "compress"; case .extract: "extract"; case .convert: "convert"; case .pdf(let u): "pdf" + u.path; case .model(let u): "model" + u.path; case .text(let u): "text" + u.path; case .tags: "tags"; case .info(let i): "info" + i.id
             case .rename: "rename"; case .newFolder: "newFolder"; case .password: "password"; case .jobs: "jobs"; case .settings: "settings"; case .merge: "merge" }
         }
     }
@@ -289,20 +305,42 @@ import TandemCore
             case .folder: p.go(.folder(u))
             case .archive: p.go(.archive(u, ""))
             case .pdf: sheet = .pdf(u)
+            case .model: sheet = .model(u)
             case .text where i.size < 4_000_000: sheet = .text(u)
             default: preview = u
             }
             return
         }
-        guard case .archive(let z, _) = p.location else { return }
+        guard case .archive(let z, let inside) = p.location else { return }
         if i.isFolder { p.go(.archive(z, i.id)); return }
         unlocked(p, [i]) { [self] in
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), m = p.mount!
             jobs.run("Opening “\(i.name)”", { c in
                 try Archives.extract(m.reader, entries: m.entries([i]), relativeTo: (i.id as NSString).deletingLastPathComponent, into: dir, password: m.password, control: c)
                 return .init(message: "Opened “\(i.name)”")
-            }) { _ in self.preview = dir.appendingPathComponent(i.name) }
+            }) { _ in
+                let u = dir.appendingPathComponent(i.name)
+                switch i.kind {
+                case .archive: p.go(.archive(u, ""))
+                case .model: self.sheet = .model(u)
+                // Saved changes go back into the archive.
+                case .text where i.size < 4_000_000 && m.canEdit: self.origins[u] = (z, inside, m.password, p); self.sheet = .text(u)
+                default: self.preview = u
+                }
+            }
         }
+    }
+    /// Puts a text file that was opened from an archive back into it.
+    func saved(_ u: URL) {
+        guard let o = origins[u] else { return refresh() }
+        jobs.run("Updating “\(o.archive.lastPathComponent)”", { c in
+            try Archives.edit(o.archive, add: [u], into: o.folder, password: o.password, control: c)
+            return .init(message: "Saved “\(u.lastPathComponent)” in “\(o.archive.lastPathComponent)”")
+        }) { _ in o.pane.reopenArchive() }
+    }
+    /// Asks for the password before changing an archive that needs it.
+    func editing(_ p: Pane, _ then: @escaping () -> Void) {
+        if let m = p.mount, m.needsPasswordToEdit, m.password == nil { sheet = .password(p, then) } else { then() }
     }
     /// Asks for the archive's password once, when something chosen needs it.
     func unlocked(_ p: Pane, _ items: [Item], _ then: @escaping () -> Void) {
@@ -321,7 +359,7 @@ import TandemCore
             let pw = to.mount?.password
             if to.mount?.isLocked == true, pw == nil { sheet = .password(to, { self.transfer(items, from: from, to: to, move: move) }); return }
             jobs.run("Adding to “\(z.lastPathComponent)”", { c in
-                try Archives.editZip(z, add: urls, into: inside, password: pw, control: c)
+                try Archives.edit(z, add: urls, into: inside, password: pw, control: c)
                 var moved: [Transfer.Moved] = []
                 if move { for u in urls { moved.append(.init(from: u, to: try Trash.put(u))) } }
                 return .init(message: "Added \(urls.count.items) to “\(z.lastPathComponent)”")
@@ -364,10 +402,13 @@ import TandemCore
         }
         if case .archive(let z, _) = p.location {
             let gone = Set(items.map(\.id)), folders = items.filter(\.isFolder).map { $0.id + "/" }
-            jobs.run("Removing from “\(z.lastPathComponent)”", { c in
-                try Archives.editZip(z, remove: { e in gone.contains(e) || folders.contains { e.hasPrefix($0) } }, control: c)
-                return .init(message: "Removed \(items.count.items) from the archive")
-            }) { _ in p.reopenArchive() }
+            editing(p) { [self] in
+                let pw = p.mount?.password
+                jobs.run("Removing from “\(z.lastPathComponent)”", { c in
+                    try Archives.edit(z, remove: { e in gone.contains(e) || folders.contains { e.hasPrefix($0) } }, password: pw, control: c)
+                    return .init(message: "Removed \(items.count.items) from the archive")
+                }) { _ in p.reopenArchive() }
+            }
             return
         }
         jobs.run("Deleting", { _ in
@@ -397,10 +438,13 @@ import TandemCore
         } else if case .archive(let z, _) = p.location {
             let up = (i.id as NSString).deletingLastPathComponent, new = up.isEmpty ? name : up + "/" + name
             if p.items.contains(where: { $0.name == name }) { return fail("“\(name)” already exists here.") }
-            jobs.run("Renaming in archive", { c in
-                try Archives.editZip(z, rename: { $0 == i.id ? new : $0.hasPrefix(i.id + "/") ? new + $0.dropFirst(i.id.count) : $0 }, control: c)
-                return .init(message: "Renamed to “\(name)”")
-            }) { _ in p.reopenArchive() }
+            editing(p) { [self] in
+                let pw = p.mount?.password
+                jobs.run("Renaming in archive", { c in
+                    try Archives.edit(z, rename: { $0 == i.id ? new : $0.hasPrefix(i.id + "/") ? new + $0.dropFirst(i.id.count) : $0 }, password: pw, control: c)
+                    return .init(message: "Renamed to “\(name)”")
+                }) { _ in p.reopenArchive() }
+            }
         }
     }
     func newFolder(_ name: String, in p: Pane) {

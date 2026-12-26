@@ -12,8 +12,14 @@ do {
     switch a.first ?? "" {
     case "zip": try Archives.createZip(a.dropFirst(3).map(u), at: u(a[1]), password: opt(a[2]))
     case "tar": try Archives.createTar(a.dropFirst(2).map(u), at: u(a[1]), gzip: a[1].hasSuffix("gz"))
+    case "make": try Archives.create(ArchiveKind(rawValue: a[1])!, a.dropFirst(4).map(u), at: u(a[2]), password: opt(a[3]), hideNames: ProcessInfo.processInfo.environment["HIDE"] != nil)
+    case "formats": print(SevenZip.formatCount)
+    case "canedit": let r = try Archives.open(u(a[1]), password: opt(a.count > 2 ? a[2] : nil)); print(Archives.canEdit(u(a[1]), r) ? "yes" : "no")
+    case "edit":   // archive password removePrefix from to add…
+        try Archives.edit(u(a[1]), remove: { $0.hasPrefix(a[3]) }, rename: { $0.replacingOccurrences(of: a[4], with: a[5]) }, add: a.dropFirst(6).map(u), into: "added", password: opt(a[2]))
+    case "stl": let m = try STLMesh(url: u(a[1])); print(m.triangleCount, m.size.x, m.size.y, m.size.z, (m.area * 1000).rounded() / 1000, m.volume.map { "\(($0 * 1000).rounded() / 1000)" } ?? "open", m.name)
     case "list": for e in try Archives.open(u(a[1])).entries { print(e.path, e.isDirectory ? "dir" : "\(e.size)", e.isEncrypted ? "enc" : "") }
-    case "extract": try Archives.extract(try Archives.open(u(a[1])), into: u(a[2]), password: opt(a.count > 3 ? a[3] : nil))
+    case "extract": try Archives.extract(try Archives.open(u(a[1]), password: opt(a.count > 3 ? a[3] : nil)), into: u(a[2]), password: opt(a.count > 3 ? a[3] : nil))
     case "zipedit":   // archive removePrefix from to add…
         try Archives.editZip(u(a[1]), remove: { $0.hasPrefix(a[2]) }, rename: { $0.replacingOccurrences(of: a[3], with: a[4]) }, add: a.dropFirst(5).map(u), into: "added")
     // PDF: the output comes first; "file@password" opens protected files.
