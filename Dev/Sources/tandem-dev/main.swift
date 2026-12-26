@@ -5,6 +5,9 @@ import TandemCore
 let a = Array(CommandLine.arguments.dropFirst())
 func u(_ s: String) -> URL { URL(fileURLWithPath: s) }
 func opt(_ s: String?) -> String? { s == nil || s == "-" ? nil : s }
+func pdf(_ s: String) throws -> PDFFile { let p = s.split(separator: "@", maxSplits: 1).map(String.init); return try PDFFile(url: u(p[0]), password: p.count > 1 ? p[1] : nil) }
+func save(_ d: Data) throws { try d.write(to: u(a[1])) }
+func pairs(_ x: ArraySlice<String>) -> [String: String] { Dictionary(uniqueKeysWithValues: x.map { let p = $0.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false); return (String(p[0]), String(p[1])) }) }
 do {
     switch a.first ?? "" {
     case "zip": try Archives.createZip(a.dropFirst(3).map(u), at: u(a[1]), password: opt(a[2]))
@@ -13,6 +16,30 @@ do {
     case "extract": try Archives.extract(try Archives.open(u(a[1])), into: u(a[2]), password: opt(a.count > 3 ? a[3] : nil))
     case "zipedit":   // archive removePrefix from to add…
         try Archives.editZip(u(a[1]), remove: { $0.hasPrefix(a[2]) }, rename: { $0.replacingOccurrences(of: a[3], with: a[4]) }, add: a.dropFirst(5).map(u), into: "added")
+    // PDF: the output comes first; "file@password" opens protected files.
+    case "cat", "shuffle":   // out ranges files…
+        let f = try a.dropFirst(3).map(pdf), r = try PageRanges.parse(a[2], counts: f.map(\.pageCount))
+        try save(PDFTools.arrange(f, a[0] == "cat" ? r.flatMap { $0 } : PageRanges.shuffle(r), titles: ProcessInfo.processInfo.environment["TITLES"] == nil ? nil : a.dropFirst(3).map { $0 }))
+    case "resave": try save(PDFTools.resave(pdf(a[2]), options: PDFOptions(streams: a.count > 3 && a[3] == "compress" ? .compress : a.count > 3 && a[3] == "uncompress" ? .uncompress : .keep)))
+    case "protect": try save(PDFTools.resave(pdf(a[2]), options: PDFOptions(protection: PDFProtection(openPassword: opt(a[3]) ?? "", ownerPassword: opt(a[4]) ?? "", permissions: a.count > 5 ? [.print, .copy] : .all))))
+    case "burst":
+        let f = try pdf(a[2]), how: PDFTools.Split = a[3] == "marks" ? .bookmarks : .every(Int(a[3])!)
+        for p in try PDFTools.split(f, how) { try PDFTools.arrange([f], p.pages).write(to: u(a[1]).appendingPathComponent(p.name + ".pdf")) }
+    case "stamp", "background": try save(PDFTools.stamp(pdf(a[2]), with: pdf(a[3]), under: a[0] == "background", each: a.count > 4))
+    case "text": try save(PDFTools.stampText(pdf(a[2]), PDFTextStamp(text: a[3], place: .init(rawValue: a[4])!, size: Double(a[5])!, opacity: Double(a[6])!)))
+    case "crop": let n = a[3].split(separator: ",").map { Double($0)! }; try save(PDFTools.crop(pdf(a[2]), left: n[0], top: n[1], right: n[2], bottom: n[3]))
+    case "image": try save(PDFTools.placeImage(pdf(a[2]), page: 0, rgb: Data((0..<100).flatMap { _ in [255, 0, 0] as [UInt8] }), alpha: Data(repeating: 128, count: 100), width: 10, height: 10, x: 50, y: 60, w: 100, h: 40))
+    case "info": try save(PDFTools.update(pdf(a[2]), info: pairs(a.dropFirst(3))))
+    case "report": print(PDFTools.report(try pdf(a[1])), terminator: "")
+    case "update": let r = PDFTools.parseReport(try String(contentsOf: u(a[3]), encoding: .utf8)); try save(PDFTools.update(pdf(a[2]), info: r.info, bookmarks: r.bookmarks))
+    case "attach": try save(PDFTools.attach(pdf(a[2]), add: a.dropFirst(3).map { (u($0).lastPathComponent, try Data(contentsOf: u($0))) }))
+    case "unattach": try save(PDFTools.attach(pdf(a[2]), add: [], remove: [a[3]]))
+    case "attachments": let f = try pdf(a[2]); for x in PDFTools.attachments(f) { print(x.name, x.size); try PDFTools.attachmentData(f, x.id).write(to: u(a[1]).appendingPathComponent(x.name)) }
+    case "fields": for f in PDFTools.fields(try pdf(a[1])) { print(f.name, f.kind, f.value, f.options, f.page ?? -1, separator: "|") }
+    case "fill": try save(PDFTools.fill(pdf(a[2]), pairs(a.dropFirst(4)), flatten: a[3] == "flat"))
+    case "flatten": try save(PDFTools.flatten(pdf(a[2])))
+    case "fdf": try save(PDFTools.fdf(pdf(a[2])))
+    case "fillfdf": try save(PDFTools.fill(pdf(a[2]), PDFTools.parseFDF(Data(contentsOf: u(a[3])))))
     default: throw TandemError("unknown command")
     }
 } catch { FileHandle.standardError.write(Data("error: \(error.localizedDescription)\n".utf8)); exit(1) }

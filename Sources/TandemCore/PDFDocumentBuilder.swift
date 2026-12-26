@@ -82,11 +82,17 @@ final class PDFOutput {
             try control?.advance()
             var o = renumber(objects[n])
             if case .stream(var s) = o {
+                func look(_ o: PDFObj?) -> PDFObj { if case .ref(let r)? = o { return r <= order.count ? renumber(self.objects[order[r - 1]]) : .null }; return o ?? .null }
                 switch streams {
                 case .keep: break
-                case .compress: if s.dict["Filter"] == nil, s.data.count > 64 { let z = try Zlib.deflated(s.data, level: 9); if z.count < s.data.count { s = PDFStream(s.dict, z); s.dict["Filter"] = .name("FlateDecode"); s.dict["DecodeParms"] = nil } }
+                case .compress:
+                    // Loose or wastefully coded data is packed again; pictures stay as they are.
+                    if s.data.count > 64, look(s.dict["Filter"]).name != "FlateDecode", let r = try? PDFFilters.decode(s, resolve: look), r.left.isEmpty {
+                        let z = try Zlib.deflated(r.data, level: 9)
+                        if z.count < s.data.count { s = PDFStream(s.dict, z); s.dict["Filter"] = .name("FlateDecode"); s.dict["DecodeParms"] = nil }
+                    }
                 case .uncompress:
-                    if s.dict["Filter"] != nil, let r = try? PDFFilters.decode(s, resolve: { o in if case .ref(let r)? = o { return r <= order.count ? renumber(self.objects[order[r - 1]]) : .null }; return o ?? .null }), r.left.isEmpty {
+                    if s.dict["Filter"] != nil, let r = try? PDFFilters.decode(s, resolve: look), r.left.isEmpty {
                         s = PDFStream(s.dict, r.data); s.dict["Filter"] = nil; s.dict["DecodeParms"] = nil
                     }
                 }
