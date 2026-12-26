@@ -24,8 +24,29 @@
         "entitlements": [],
         "privacy": {}
       },
-      "versions": []
+      "versions": [
+        {
+          "version": "0.1.0",
+          "buildVersion": "1",
+          "date": "2026-12-26",
+          "localizedDescription": "First version: a file manager with two panes.\n\n- Two folders side by side; copy or move across with one tap or by dragging, with undo\n- Opens zip, tar and gz archives like folders, with passwords and changes inside zips\n- PDF tools like pdftk's: reorder, merge, split, rotate, stamp, forms, signatures, crop, bookmarks, attachments, passwords\n- Lossless music conversion between FLAC, Apple Lossless, WAV, AIFF and CAF; every copy is compared with the original\n- Converts pictures, videos, documents, CSV, JSON and Markdown\n- Edits metadata: song tags and covers, photo date and place, video titles, PDF details",
+          "downloadURL": "https://github.com/shotnine/tandem/releases/download/v0.1.0/Tandem-0.1.0.ipa",
+          "size": 5313344,
+          "minOSVersion": "17.0"
+        }
+      ]
     }
   ],
-  "news": []
+  "news": [
+    {
+      "title": "Tandem 0.1.0",
+      "identifier": "release-0.1.0",
+      "caption": "First version: a file manager with two panes.",
+      "date": "2026-12-26",
+      "tintColor": "#1769E8",
+      "appID": "com.shotnine.tandem",
+      "notify": true,
+      "url": "https://github.com/shotnine/tandem/releases/tag/v0.1.0"
+    }
+  ]
 }
