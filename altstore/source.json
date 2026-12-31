@@ -26,6 +26,15 @@
       },
       "versions": [
         {
+          "version": "0.3.0",
+          "buildVersion": "3",
+          "date": "2026-12-30",
+          "localizedDescription": "- The Folder button now asks: open the real folder, which stays up to date, or copy it. Before, it always made a copy, so new files in the original never appeared\n- Folders of other apps and iCloud Drive are checked for changes every few seconds\n- Pull down to refresh, or use Refresh in the view menu\n- Extract tells you when an archive needs a password before it starts",
+          "downloadURL": "https://github.com/shotnine/tandem/releases/download/v0.3.0/Tandem-0.3.0.ipa",
+          "size": 8545888,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.2.0",
           "buildVersion": "2",
           "date": "2026-12-26",
@@ -47,6 +56,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Tandem 0.3.0",
+      "identifier": "release-0.3.0",
+      "caption": "The Folder button now asks: open the real folder, which stays up to date, or copy it. Before, it always made a copy, so ",
+      "date": "2026-12-30",
+      "tintColor": "#1769E8",
+      "appID": "com.shotnine.tandem",
+      "notify": true,
+      "url": "https://github.com/shotnine/tandem/releases/tag/v0.3.0"
+    },
     {
       "title": "Tandem 0.2.0",
       "identifier": "release-0.2.0",
