@@ -12,7 +12,7 @@ import os
             MainView().environmentObject(ws).environmentObject(ws.jobs).environmentObject(Places.shared)
                 .preferredColorScheme(theme == 1 ? .light : theme == 2 ? .dark : nil)
                 .onOpenURL { ws.arrive($0) }
-                .onChange(of: phase) { _, p in if p == .active { ws.refresh() } }
+                .task(id: phase) { if phase == .active { await ws.keepCurrent() } }
         }
     }
 }

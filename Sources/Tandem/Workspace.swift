@@ -19,8 +19,11 @@ import TandemCore
     private var back: [Location] = []
     private var watcher: DispatchSourceFileSystemObject?
     private var load: Task<Void, Never>?
+    private var isReading = false
+    private var nextLook = Date.distantPast
+    private var fetching: URL?
 
-    init(_ id: String, color: Color, at url: URL) { self.id = id; self.color = color; location = .folder(url); reload(); watch() }
+    init(_ id: String, color: Color, at url: URL) { self.id = id; self.color = color; location = .folder(url); reload(); watch(); fetch() }
 
     var folder: URL? { if case .folder(let u) = location { u } else { nil } }
     var chosen: [Item] { items.filter { selection.contains($0.id) } }
@@ -32,7 +35,7 @@ import TandemCore
         if remember { back.append(location); if back.count > 60 { back.removeFirst() } }
         if case .archive(let u, _) = l { if mount?.url != u { mount = nil } } else { mount = nil }
         location = l; isSelecting = false; query = ""; items = []; problem = nil; isSealed = false
-        save(); reload(); watch()
+        save(); reload(); watch(); fetch()
     }
     func goBack() { if let l = back.popLast() { go(l, remember: false) } }
     var parent: Location? {
@@ -77,10 +80,33 @@ import TandemCore
         w.resume(); watcher = w
     }
 
-    func reload() {
+    /// Folders of other apps and of iCloud don't always report changes, so they are looked at again while the app is in front.
+    private var isOutside: Bool { folder.map { !Transfer.inside($0, URL(fileURLWithPath: NSHomeDirectory())) } ?? false }
+    func look() { if isOutside, !isReading, Date() >= nextLook { reload(quiet: true) } }
+    /// After the app was away, or when asked: everything again.
+    func renew() { watch(); reload(); fetch() }
+    func pull() async { renew(); await load?.value }
+    /// Asks iCloud or another provider to bring its list up to date. This can take long without a connection, so nothing waits for it.
+    private func fetch() {
+        guard isOutside, let u = folder, fetching != u else { return }
+        fetching = u
+        Task {
+            await Task.detached(priority: .utility) {
+                var problem: NSError?
+                NSFileCoordinator().coordinate(readingItemAt: u, options: [], error: &problem) { _ in }
+            }.value
+            if fetching == u { fetching = nil }
+            if folder == u { reload(quiet: true) }
+        }
+    }
+
+    func reload(quiet: Bool = false) {
+        if quiet, isReading { return }
         load?.cancel()
+        isReading = true
+        let began = Date()
         let l = location, open = mount, known = { () -> String? in if case .archive(let u, _) = location { return Pane.passwords[u] }; return nil }(), hidden = UserDefaults.standard.bool(forKey: "showHidden")
-        isLoading = items.isEmpty
+        if !quiet { isLoading = items.isEmpty }
         load = Task {
             let r: Result<([Item], ArchiveMount?), Error> = await Task.detached(priority: .userInitiated) {
                 Result {
@@ -91,17 +117,24 @@ import TandemCore
                         // The other side, or another app, may have changed the archive meanwhile.
                         let m = try open.flatMap { $0.stamp == ArchiveMount.stamp(u) ? $0 : nil } ?? ArchiveMount(url: u, password: known)
                         return (m.list(p), m)
-                    case .folder(let u): return (try Pane.list(u, hidden), nil)
                     }
                 }
             }.value
+            // A newer load took over.
             if Task.isCancelled || l != location { return }
-            isLoading = false
+            isReading = false
+            // Big folders are looked at less often.
+            nextLook = Date(timeIntervalSinceNow: Date().timeIntervalSince(began) * 20)
+            if isLoading { isLoading = false }
             switch r {
             case .success(let (x, m)):
                 if let m { m.password = m.password ?? mount?.password; mount = m }
-                items = x; problem = nil; isSealed = false
-                selection.formIntersection(x.map(\.id))
+                // Unchanged lists stay as they are, so nothing is drawn again.
+                if Set(items) != Set(x) || items.count != x.count { items = x }
+                if problem != nil { problem = nil }
+                if isSealed { isSealed = false }
+                let left = selection.intersection(x.map(\.id))
+                if left != selection { selection = left }
             case .failure(let e): items = []; problem = e.localizedDescription; isSealed = [.needsPassword, .wrongPassword].contains(e as? TandemError)
             }
         }
@@ -282,6 +315,15 @@ import TandemCore
     func opposite(_ p: Pane) -> Pane { p === a ? b : a }
     func activate(_ p: Pane) { if activeID != p.id { activeID = p.id } }
     func refresh() { a.reload(); b.reload() }
+    /// Runs while the app is in front.
+    func keepCurrent() async {
+        a.renew(); b.renew()
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(3))
+            if Task.isCancelled { return }
+            a.look(); b.look()
+        }
+    }
     func fail(_ s: String) { jobs.show(.init(text: s, isError: true, undo: [])) }
 
     // MARK: Opening

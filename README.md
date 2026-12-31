@@ -7,7 +7,7 @@ A file manager for iPhone and iPad with two panes, so moving files is one tap. i
 ## What it does
 
 - **Two panes.** Select on one side, tap Copy or Move, or drag across. Side by side in landscape and on iPad, stacked in portrait. Moves, renames and deletions can be undone; deleted items stay for 30 days.
-- **Your folders.** Its own storage (also visible in Files) plus any folder you add from iCloud Drive or other providers.
+- **Your folders.** Its own storage (also visible in Files) plus any folder you open from iCloud Drive, other apps or other providers. Opened folders stay up to date with the original; copied ones don't.
 - **Archives.** Opens everything 7-Zip does like a folder: zip, 7z, rar, tar, gz, xz, bz2, zst, iso, dmg, cab, msi, deb, rpm, wim, disk images and more, split archives and hidden file names included. Add, rename and remove files, or edit a text file, inside zip, 7z, tar (also gz, xz, bz2) and wim. The rest is read only, as in 7-Zip. Makes all of these too, with AES-256 for zip and 7z. Symbolic links inside archives aren't shown.
 - **3D models.** Shows STL files with width, depth, height, volume and surface, and measures between two points.
 - **PDF.** Reorder, rotate, delete, duplicate, insert, extract, split and merge pages, with pdftk's page ranges (`A1-5 Bend-1 C3east`). Forms and FDF, stamps, backgrounds, watermarks, page numbers, signatures, crop, bookmarks, details, attachments, passwords and limits, flatten, compress, uncompress, repair. Pages are copied as they are, never redrawn.

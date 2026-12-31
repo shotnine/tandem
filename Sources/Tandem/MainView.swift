@@ -156,7 +156,7 @@ struct PaneView: View {
         Menu {
             Button("Tandem", systemImage: "internaldrive") { pane.go(.folder(places.home)) }
             ForEach(places.added) { p in Button(p.name, systemImage: "folder.badge.gearshape") { pane.go(.folder(p.url)) } }
-            Button("Add a Folder from Files…", systemImage: "folder.badge.plus") { addFolder = true }
+            Button("Open a Folder from Files…", systemImage: "folder.badge.plus") { addFolder = true }
             if !places.favorites.isEmpty {
                 Section("Favorites") { ForEach(places.favorites, id: \.self) { f in let u = places.favoriteURL(f); Button(u.lastPathComponent, systemImage: "star.fill") { pane.go(.folder(u)) } } }
             }
@@ -173,6 +173,7 @@ struct PaneView: View {
         Menu {
             Button(pane.isSelecting ? "Done Selecting" : "Select", systemImage: "checkmark.circle") { pane.isSelecting.toggle() }
             Button("Select All", systemImage: "checklist") { pane.isSelecting = true; pane.selection = Set(pane.visible(sort: sort, descending: descending).map(\.id)) }
+            Button("Refresh", systemImage: "arrow.clockwise") { pane.renew() }
             Section("Sort by") { ForEach(SortKey.allCases) { k in Button { if sort == k { descending.toggle() } else { sort = k; descending = k == .date || k == .size } } label: { if sort == k { Label(k.rawValue, systemImage: descending ? "chevron.down" : "chevron.up") } else { Text(k.rawValue) } } } }
             Section { Picker("View", selection: $grid) { Label("List", systemImage: "list.bullet").tag(false); Label("Grid", systemImage: "square.grid.2x2").tag(true) } }
         } label: { Image(systemName: "ellipsis.circle").frame(width: 34, height: 40) }.accessibilityLabel("View and sort")
@@ -182,7 +183,7 @@ struct PaneView: View {
             Button("New Folder", systemImage: "folder.badge.plus") { ws.activate(pane); ws.sheet = .newFolder(pane) }
             Button("New Text File", systemImage: "square.and.pencil") { ws.activate(pane); ws.newText(in: pane) }
             Button("Import Files…", systemImage: "square.and.arrow.down") { importsFolders = false; importing = true }
-            Button("Import Folders…", systemImage: "square.and.arrow.down.on.square") { importsFolders = true; importing = true }
+            Section("Folder from Files") { folderChoices }
             Button("Import Photos…", systemImage: "photo.on.rectangle") { photos = true }
             Section { Toggle("Keep Import Buttons on Screen", isOn: $importBar) }
         } label: { Image(systemName: "plus").frame(width: 34, height: 40) }.disabled(pane.folder == nil).accessibilityLabel("Add")
@@ -192,15 +193,21 @@ struct PaneView: View {
     private var importButtons: some View {
         HStack(spacing: 6) {
             importButton("Files", "square.and.arrow.down", "Import files") { importsFolders = false; importing = true }
-            importButton("Folder", "folder.badge.plus", "Import folders") { importsFolders = true; importing = true }
+            Menu { folderChoices } label: { importLabel("Folder", "folder.badge.plus") }.buttonStyle(.plain).accessibilityLabel("Add a folder")
             importButton("Photos", "photo.on.rectangle", "Import photos") { photos = true }
         }.padding(.horizontal, 8).padding(.vertical, 5).background(pane.color.opacity(0.05))
     }
     private func importButton(_ t: String, _ icon: String, _ label: String, _ go: @escaping () -> Void) -> some View {
-        Button { ws.activate(pane); go() } label: {
+        Button { ws.activate(pane); go() } label: { importLabel(t, icon) }.buttonStyle(.plain).accessibilityLabel(label)
+    }
+    /// The folder itself stays current. A copy doesn't follow the original.
+    @ViewBuilder private var folderChoices: some View {
+        Button { ws.activate(pane); addFolder = true } label: { Label("Open a Folder", systemImage: "folder.badge.gearshape"); Text("Stays up to date with the original") }
+        Button { ws.activate(pane); importsFolders = true; importing = true } label: { Label("Copy Folders Here", systemImage: "doc.on.doc"); Text("Later changes to the original won't show") }
+    }
+    private func importLabel(_ t: String, _ icon: String) -> some View {
             Label(t, systemImage: icon).font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity, minHeight: 34)
                 .foregroundStyle(pane.color).background(pane.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 9)).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel(label)
     }
 
     @ViewBuilder private func content(_ list: [Item]) -> some View {
@@ -216,9 +223,9 @@ struct PaneView: View {
             else if !pane.query.isEmpty { ContentUnavailableView.search(text: pane.query) }
             else { ContentUnavailableView(pane.location == .trash ? "Nothing Deleted" : "Empty Folder", systemImage: pane.location == .trash ? "trash" : "folder", description: Text(pane.location == .trash ? "Deleted items stay here for 30 days." : "Drop files here, or add some with +.")) }
         } else if grid {
-            ScrollView { LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 8)], spacing: 12) { ForEach(list) { i in row(i) } }.padding(10) }
+            ScrollView { LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 8)], spacing: 12) { ForEach(list) { i in row(i) } }.padding(10) }.refreshable { await pane.pull() }
         } else {
-            ScrollView { LazyVStack(spacing: 0) { ForEach(list) { i in row(i); Divider().padding(.leading, 58) } }.padding(.bottom, 24) }
+            ScrollView { LazyVStack(spacing: 0) { ForEach(list) { i in row(i); Divider().padding(.leading, 58) } }.padding(.bottom, 24) }.refreshable { await pane.pull() }
         }
     }
     private func row(_ i: Item) -> some View {

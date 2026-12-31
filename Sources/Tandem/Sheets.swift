@@ -131,11 +131,19 @@ struct ExtractSheet: View {
     @State private var across = false
     @State private var folder = true
     @State private var password = ""
+    @State private var isLocked = false
     @EnvironmentObject var ws: Workspace
     var body: some View {
-        SmallSheet(title: "Extract", button: "Extract", ready: true, go: go) {
+        SmallSheet(title: "Extract", button: "Extract", ready: !isLocked || !password.isEmpty, go: go) {
             Section { Toggle("Into a new folder", isOn: $folder); if ws.opposite(pane).folder != nil { Toggle("Save on the other side", isOn: $across) } }
-            Section { SecureField("Password, if there is one", text: $password).textContentType(.password) } footer: { Text("To take out only some files, tap the archive and look inside.") }
+            Section { SecureField(isLocked ? "Password" : "Password, if there is one", text: $password).textContentType(.password) } footer: { Text((isLocked ? "This needs a password. " : "") + "To take out only some files, tap the archive and look inside.") }
+        }.task {
+            let urls = items.compactMap(\.url)
+            isLocked = await Task.detached {
+                urls.contains { u in
+                    do { return try Archives.open(u).entries.contains(where: \.isEncrypted) } catch { return error as? TandemError == .needsPassword }
+                }
+            }.value
         }
     }
     private func go() {
