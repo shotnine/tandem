@@ -20,7 +20,7 @@ let package = Package(
                 // Formats register themselves when the app starts. Nothing calls them by name, so the linker would leave them out.
                 linkerSettings: [.unsafeFlags(["-Xlinker", "-all_load"], .when(platforms: [.iOS]))]),
         .target(name: "TandemCore", dependencies: ["CZ", "C7z"]),
-        .target(name: "Tandem", dependencies: ["TandemCore"]),
+        .target(name: "Tandem", dependencies: ["TandemCore"], resources: [.copy("Fonts")]),
     ],
     swiftLanguageModes: [.v5],
     cxxLanguageStandard: .gnucxx17

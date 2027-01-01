@@ -36,6 +36,20 @@ do {
         let f = try pdf(a[2]), o = a.count > 6 ? a[6] : "", r = a.count > 7 ? try PageRanges.parse(a[7], counts: [f.pageCount]).flatMap { $0 } : nil
         let l = PDFSheetLayout(perSheet: Int(a[3])!, paper: .init(rawValue: a[4])!, orientation: .init(rawValue: a[5])!, down: o.contains("down"), border: o.contains("border"), margin: o.contains("edge") ? 0 : 18)
         try save(a[0] == "sheets" ? PDFTools.sheets(f, l, pages: r) : PDFTools.printable(f, a[3] == "0" ? nil : l, pages: r))
+    case "lines": for l in try PDFTools.textLines(pdf(a[1]), page: a.count > 2 ? Int(a[2])! - 1 : 0) { print(l.id, Int(l.x.rounded()), Int(l.y.rounded()), Int(l.width.rounded()), Int(l.height.rounded()), l.text, separator: "|") }
+    case "retext":   // out in page old new: changes every line that contains the old text
+        let f = try pdf(a[2]), n = Int(a[3])! - 1, hit = try PDFTools.textLines(f, page: n).filter { $0.text.contains(a[4]) }
+        guard !hit.isEmpty else { throw TandemError("not found") }
+        try save(PDFTools.replaceText(f, page: n, Dictionary(uniqueKeysWithValues: hit.map { ($0.id, $0.text.replacingOccurrences(of: a[4], with: a[5])) })))
+    case "restyle":   // out in page old new anchor right up line|words font|- spare|-
+        let f = try pdf(a[2]), n = Int(a[3])! - 1, font = { (s: String) -> PDFFontFile? in s == "-" ? nil : (try? Data(contentsOf: u(s))).flatMap { PDFFontFile(name: u(s).deletingPathExtension().lastPathComponent, bold: s.contains("Bold"), italic: s.contains("Italic"), data: $0) } }
+        guard let l = try PDFTools.textLines(f, page: n).first(where: { $0.text.contains(a[4]) }) else { throw TandemError("not found") }
+        try save(PDFTools.changeText(f, page: n, [l.id: PDFTextChange(l.text.replacingOccurrences(of: a[4], with: a[5]), anchor: .init(rawValue: a[6])!, right: Double(a[7])!, up: Double(a[8])!, wholeLine: a[9] == "line", font: font(a[10]), spare: font(a[11]))]))
+    case "closest":   // in page text fonts…
+        let l = try PDFTools.textLines(pdf(a[1]), page: Int(a[2])! - 1).first { $0.text.contains(a[3]) }!
+        for (d, n) in a.dropFirst(4).compactMap({ s in (try? Data(contentsOf: u(s))).flatMap { PDFFontFile(name: u(s).deletingPathExtension().lastPathComponent, bold: s.contains("Bold"), italic: s.contains("Italic"), data: $0) }.map { ($0.distance(to: l.style), $0.name) } }).sorted(by: { $0.0 < $1.0 }) { print(n, Int(d)) }
+    case "redact":   // out in page jpeg width height
+        try save(PDFTools.redact(pdf(a[2]), [Int(a[3])! - 1: PDFPagePicture(jpeg: Data(contentsOf: u(a[4])), width: Int(a[5])!, height: Int(a[6])!)]))
     case "text": try save(PDFTools.stampText(pdf(a[2]), PDFTextStamp(text: a[3], place: .init(rawValue: a[4])!, size: Double(a[5])!, opacity: Double(a[6])!)))
     case "crop": let n = a[3].split(separator: ",").map { Double($0)! }; try save(PDFTools.crop(pdf(a[2]), left: n[0], top: n[1], right: n[2], bottom: n[3]))
     case "image": try save(PDFTools.placeImage(pdf(a[2]), page: 0, rgb: Data((0..<100).flatMap { _ in [255, 0, 0] as [UInt8] }), alpha: Data(repeating: 128, count: 100), width: 10, height: 10, x: 50, y: 60, w: 100, h: 40))

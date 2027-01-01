@@ -119,7 +119,7 @@ struct SheetsTool: View {
 extension PDFSheetLayout.Paper { static var usual: Self { Locale.current.measurementSystem == .us ? .letter : .a4 } }
 
 /// Hands a finished PDF to the system's print panel.
-@MainActor final class Printer: NSObject, @preconcurrency UIPrintInteractionControllerDelegate {
+@MainActor final class Printer: NSObject, UIPrintInteractionControllerDelegate {
     static let shared = Printer()
     private var size = CGSize.zero
 

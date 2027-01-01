@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pikepdf
 from pikepdf import Name, String, Array, Dictionary
 from reportlab.pdfgen import canvas
-T = os.path.abspath(sys.argv[1]); W = tempfile.mkdtemp(); os.chdir(W)
+HERE = os.path.dirname(os.path.abspath(__file__)); T = os.path.abspath(sys.argv[1]); W = tempfile.mkdtemp(); os.chdir(W)
 
 KEEP = []
 def Open(p, **k): d = pikepdf.open(p, **k); KEEP.append(d); return d   # objects die with their document
@@ -119,6 +119,66 @@ def sheets():
     run("print", "p0.pdf", "pr-yes.pdf@us", 0, "letter", "automatic"); assert pages("p0.pdf") == A(*range(1, 10)); run("print", "p2.pdf", "pr-yes.pdf@us", 2, "letter", "automatic"); assert len(pages("p2.pdf")) == 5
     run("print", "p3.pdf", "a.pdf", 0, "letter", "automatic", "-", "2-3"); assert pages("p3.pdf") == A(2, 3)
     run("print", "no.pdf", "pr-no.pdf@us", 2, "letter", "automatic", fail=True); run("print", "ok2.pdf", "pr-no.pdf@ow", 2, "letter", "automatic"); run("sheets", "no.pdf", "pr-yes.pdf@us", 2, "letter", "automatic", fail=True)
+def words(p, page=1):
+    import re, html; return [(html.unescape(m[2]), float(m[0]), float(m[1])) for m in re.findall(r'xMin="([-\d.]+)" yMin="([-\d.]+)"[^>]*>([^<]+)</word', sh("pdftotext", "-bbox", "-f", page, "-l", page, p, "-"))]
+def others(a, b, skip):   # words that weren't touched must not move
+    x, y = [sorted(w for w in words(p) if not any(k in w[0] for k in skip)) for p in (a, b)]; assert len(x) == len(y), (x, y)
+    for m, n in zip(x, y): assert m[0] == n[0] and abs(m[1] - n[1]) < .3 and abs(m[2] - n[2]) < .3, (m, n)
+def retext():
+    from reportlab.pdfbase import pdfmetrics; from reportlab.pdfbase.ttfonts import TTFont
+    c = canvas.Canvas("t.pdf", pagesize=(400, 600)); c.setFont("Times-Roman", 14); c.drawString(50, 500, "Dear Anna, the price is 250 euro."); c.drawString(50, 480, "Second line stays (here)."); c.setFont("Helvetica-Bold", 12); c.drawString(300, 480, "Right column")
+    t = c.beginText(50, 440); t.setFont("Helvetica", 11); t.setWordSpace(3); t.setCharSpace(.5); t.textOut("Mixed "); t.setFont("Helvetica-Bold", 11); t.textOut("bold words "); t.setFont("Helvetica", 11); t.textOut("and after"); c.drawText(t)
+    c.saveState(); c.translate(200, 300); c.rotate(90); c.drawString(0, 0, "Turned text"); c.restoreState(); c.showPage(); c.save()
+    got = [l.split("|")[-1] for l in run("lines", "t.pdf").splitlines()]; assert sorted(got) == sorted(["Dear Anna, the price is 250 euro.", "Second line stays (here).", "Right column", "Mixed bold words and after", "Turned text"]), got
+    run("retext", "t1.pdf", "t.pdf", 1, "Anna", "Maximilian"); valid("t1.pdf"); p = pages("t1.pdf")[0]; assert "Dear Maximilian, the price is 250 euro." in p and "Anna" not in p, p; others("t.pdf", "t1.pdf", ["Anna", "Max", "the", "price", "is", "250", "euro"])
+    run("retext", "t2.pdf", "t.pdf", 1, "bold", "very (strong)"); p = pages("t2.pdf")[0]; assert "Mixed very (strong) words and after" in p, p; f = sh("pdffonts", "t2.pdf"); assert f.count("Helvetica-Bold") == 1, f
+    run("retext", "t3.pdf", "t.pdf", 1, "Turned text", "New"); assert "New" in pages("t3.pdf")[0] and "Turned" not in pages("t3.pdf")[0]; others("t.pdf", "t3.pdf", ["Turned", "text", "New"])
+    run("retext", "t4.pdf", "t.pdf", 1, "Second line stays (here).", ""); assert "Second" not in pages("t4.pdf")[0]; others("t.pdf", "t4.pdf", ["Second", "line", "stays", "here"])
+    run("retext", "no.pdf", "t.pdf", 1, "Anna", "日本", fail=True)
+    run("resave", "t1u.pdf", "t1.pdf", "uncompress"); assert b"Anna" not in open("t1u.pdf", "rb").read()
+    # An embedded font with only the letters that were used.
+    pdfmetrics.registerFont(TTFont("Lib", "/usr/share/fonts/liberation/LiberationSerif-Italic.ttf")); c = canvas.Canvas("e.pdf", pagesize=(400, 600)); c.setFont("Lib", 16); c.drawString(50, 500, "Invoice Żółć 1234 total"); c.drawString(50, 470, "Next line"); c.showPage(); c.save()
+    run("retext", "e1.pdf", "e.pdf", 1, "1234", "4321"); valid("e1.pdf"); assert "Invoice Żółć 4321 total" in pages("e1.pdf")[0] and "Times" not in sh("pdffonts", "e1.pdf")
+    c = canvas.Canvas("ex.pdf", pagesize=(400, 600)); c.setFont("Lib", 16); c.drawString(50, 500, "Invoice Żółć 1239 total"); c.drawString(50, 470, "Next line"); c.showPage(); c.save()
+    run("retext", "e2.pdf", "e.pdf", 1, "1234", "1239"); valid("e2.pdf"); assert shot("e2.pdf") == shot("ex.pdf"), "a letter of the embedded font is missing"
+    run("retext", "e3.pdf", "e.pdf", 1, "1234", "café"); valid("e3.pdf"); assert "Invoice Żółć café total" in pages("e3.pdf")[0] and "Times-Italic" in sh("pdffonts", "e3.pdf")
+    subprocess.run(["gs", "-q", "-dBATCH", "-dNOPAUSE", "-sDEVICE=pdfwrite", "-sOutputFile=g.pdf", "t.pdf"], check=True); run("retext", "g1.pdf", "g.pdf", 1, "price", "rice"); valid("g1.pdf"); assert "the rice is 250" in pages("g1.pdf")[0]
+    for r in ["east", "south", "west"]:   # boxes follow turned pages
+        run("cat", f"t{r}.pdf", "1" + r, "t.pdf"); w, h = (600, 400) if r != "south" else (400, 600)
+        for l in run("lines", f"t{r}.pdf").splitlines(): x, y, a, b = map(int, l.split("|")[1:5]); assert 0 <= x and x + a <= w and 0 <= y and y + b <= h, l
+    x, y, a, b = [list(map(int, l.split("|")[1:5])) for l in run("lines", "t.pdf").splitlines() if "Anna" in l][0]; assert abs(x - 50) < 2 and 85 <= y <= 92 and 100 < y + b < 106 and abs(a - pdfmetrics.stringWidth("Dear Anna, the price is 250 euro.", "Times-Roman", 14)) < 2, (x, y, a, b)
+def restyle():
+    import re
+    from reportlab.pdfbase import pdfmetrics; from reportlab.pdfbase.ttfonts import TTFont
+    FD = os.path.join(HERE, "../Sources/Tandem/Fonts/"); LIB = "/usr/share/fonts/liberation/"; car = FD + "Carlito-Regular.ttf"
+    def box(p, w): return [tuple(map(float, m)) for *m, t in re.findall(r'xMin="([-\d.]+)" yMin="([-\d.]+)" xMax="([-\d.]+)" yMax="([-\d.]+)">([^<]+)</word', sh("pdftotext", "-bbox", p, "-")) if t == w][0]
+    c = canvas.Canvas("s.pdf", pagesize=(400, 600)); c.line(150, 498, 250, 498); c.setFont("Helvetica", 12); c.drawCentredString(200, 500, "Bob"); c.setFont("Times-Roman", 12); c.drawString(50, 400, "Name: Anna signed here"); c.drawString(50, 300, "Last line"); c.showPage(); c.save()
+    o = box("s.pdf", "Bob"); mid = lambda b: (b[0] + b[2]) / 2; near = lambda a, b: abs(a - b) < .15
+    def do(out, *a): run("restyle", out, "s.pdf", 1, *a); valid(out); return out
+    b = box(do("s1.pdf", "Bob", "Bartholomew", "center", 0, 0, "line", "-", "-"), "Bartholomew"); assert near(mid(b), mid(o)) and near(b[1], o[1]), (b, o)
+    b = box(do("s2.pdf", "Bob", "Bartholomew", "end", 0, 0, "line", "-", "-"), "Bartholomew"); assert near(b[2], o[2])
+    b = box(do("s3.pdf", "Bob", "Bartholomew", "start", -2.5, 1, "line", "-", "-"), "Bartholomew"); assert near(b[0], o[0] - 15) and near(b[1], o[1] - 6), (b, o)
+    b = box(do("s4.pdf", "Bob", "Bob", "center", 3, -1, "line", "-", "-"), "Bob"); assert near(b[0], o[0] + 18) and near(b[1], o[1] + 6); others("s.pdf", "s4.pdf", ["Bob"])
+    # Only the changed word moves; the line around it stays.
+    a = box("s.pdf", "Anna"); b = box(do("s5.pdf", "Anna", "Annabel", "center", 0, 0, "words", "-", "-"), "Annabel"); assert near(mid(a), mid(b)); others("s.pdf", "s5.pdf", ["Anna"])
+    do("s6.pdf", "Anna", "Annabel", "start", 1, 0, "line", "-", "-"); assert near(box("s6.pdf", "Name:")[0], 56); others("s.pdf", "s6.pdf", ["Name", "Anna", "signed", "here"])
+    # Another font must look exactly as if the PDF had been made with it.
+    pdfmetrics.registerFont(TTFont("Car", car))
+    c = canvas.Canvas("sx.pdf", pagesize=(400, 600)); c.line(150, 498, 250, 498); c.setFont("Car", 12); c.drawCentredString(200, 500, "Żaneta Öz"); c.setFont("Times-Roman", 12); c.drawString(50, 400, "Name: Anna signed here"); c.drawString(50, 300, "Last line"); c.showPage(); c.save()
+    do("s7.pdf", "Bob", "Żaneta Öz", "center", 0, 0, "line", car, "-"); x, y = shot("s7.pdf"), shot("sx.pdf"); d = sum(abs(i - j) > 40 for i, j in zip(x, y)); assert d < 12, d; assert "Żaneta Öz" in pages("s7.pdf")[0]
+    f = [l for l in sh("pdffonts", "s7.pdf").splitlines() if "Carlito" in l][0].split(); assert "yes yes yes" in " ".join(f), f; assert os.path.getsize("s7.pdf") < 40000, os.path.getsize("s7.pdf")
+    do("s8.pdf", "Bob", "Борис", "center", 0, 0, "line", "-", LIB + "LiberationSans-Regular.ttf"); assert "Борис" in pages("s8.pdf")[0] and "Liberation" in sh("pdffonts", "s8.pdf")
+    run("restyle", "no.pdf", "s.pdf", 1, "Bob", "日本", "start", 0, 0, "line", car, "-", fail=True)
+    # The result can be changed again.
+    run("restyle", "s9.pdf", "s7.pdf", 1, "Żaneta Öz", "Öz Żan", "center", 0, 0, "line", "-", "-"); valid("s9.pdf"); assert "Öz Żan" in pages("s9.pdf")[0] and near(mid(box("s7.pdf", "Żaneta")[:2] + box("s7.pdf", "Öz")[2:]), mid(box("s9.pdf", "Öz")[:2] + box("s9.pdf", "Żan")[2:]))
+    fonts = [LIB + f"Liberation{x}-{y}.ttf" for x in ["Sans", "Serif", "Mono"] for y in ["Regular", "Bold", "Italic"]] + [FD + f"{x}-Regular.ttf" for x in ["Carlito", "Caladea"]]
+    first = lambda w: run("closest", "s.pdf", 1, w, *fonts).split()[0]; assert first("Bob") == "LiberationSans-Regular" and first("Anna") == "LiberationSerif-Regular", (first("Bob"), first("Anna"))
+    run("closest", "s7.pdf", 1, "Żaneta", *fonts).split()[0] == "Carlito-Regular"
+def redact():
+    d = tempfile.mkdtemp(dir=W); subprocess.run(["pdftoppm", "-jpeg", "-r", "100", "-f", "1", "-l", "1", "ff.pdf" if os.path.exists("ff.pdf") else "f.pdf", d + "/x"], check=True); j = d + "/" + os.listdir(d)[0]
+    run("fill", "rf.pdf", "f.pdf", "keep", "who=Topsecret"); run("redact", "rd.pdf", "rf.pdf", 1, j, 556, 833); valid("rd.pdf"); p = pages("rd.pdf"); assert p[0] == "" and p[1] == "second", p
+    run("resave", "rdu.pdf", "rd.pdf", "uncompress"); b = open("rdu.pdf", "rb").read(); assert b"Topsecret" not in b and b"AcroForm" not in b and b"Topsecret".decode().encode("utf-16-be") not in b
+    run("redact", "ra.pdf", "a.pdf", 3, j, 556, 833); valid("ra.pdf"); p = pages("ra.pdf"); assert p[2] == "" and p[3] == "Alpha 4"; run("resave", "rau.pdf", "ra.pdf", "uncompress"); b = open("rau.pdf", "rb").read(); assert b"Alpha 3" not in b and b"Alpha 4" in b
 def text():
     run("text", "n.pdf", "a.pdf", "Page {page} of {pages}", "bottom", 11, 1); valid("n.pdf"); assert pages("n.pdf")[3] == "Alpha 4 Page 4 of 9"
     run("text", "w.pdf", "a.pdf", "CONFIDENTIAL é", "diagonal", 50, .3); valid("w.pdf"); assert shot("w.pdf") != shot("a.pdf"); run("text", "x.pdf", "a.pdf", "日本", "top", 9, 1, fail=True)
@@ -160,6 +220,6 @@ def go(t):
     try: t(); return f"ok   {t.__name__}"
     except Exception as e: return f"FAIL {t.__name__}: {type(e).__name__} {e}\n     line {traceback.extract_tb(e.__traceback__)[1].lineno}"
 with ThreadPoolExecutor(6) as ex:
-    for r in ex.map(go, [cat, objstm, small, turn, shuffle, links, marks, resave, unlock, protect, burst, stamp, sheets, text, image, crop, info, attach, forms, broken, fuzz]):
+    for r in ex.map(go, [cat, objstm, small, turn, shuffle, links, marks, resave, unlock, protect, burst, stamp, sheets, retext, restyle, redact, text, image, crop, info, attach, forms, broken, fuzz]):
         print(r); bad |= r.startswith("FAIL")
 print("files:", W); sys.exit(bad)

@@ -9,7 +9,7 @@ struct SheetContent: View {
         case .compress(let i, let p): CompressSheet(items: i, pane: p)
         case .extract(let i, let p): ExtractSheet(items: i, pane: p)
         case .convert(let u, let d): ConvertSheet(urls: u, dir: d)
-        case .merge(let u, let d): MergeSheet(urls: u, dir: d)
+        case .merge(let u, let d): MergeView(urls: u, dir: d).interactiveDismissDisabled()
         case .pdf(let u): PDFStudioView(url: u).interactiveDismissDisabled()
         case .print(let u): PDFStudioView(url: u, printFirst: true).interactiveDismissDisabled()
         case .model(let u): ModelView(url: u)
@@ -238,47 +238,6 @@ struct ConvertSheet: View {
             if let f = failed.first { throw TandemError("\(made.count) of \(urls.count) converted. \(f)") }
             let exact: Bool = { if case .audio(let f) = t { return f.isLossless }; return false }()
             return .init(message: "Converted \(urls.count.items)" + (exact ? ", verified identical" : ""), made: made)
-        })
-    }
-}
-
-struct MergeSheet: View {
-    let urls: [URL], dir: URL
-    @State private var list: [URL] = []
-    @State private var name = "Combined"
-    @State private var marks = true
-    @State private var shuffle = false
-    @State private var ranges = ""
-    @State private var perSheet = 1
-    @AppStorage("paper") private var paper = PDFSheetLayout.Paper.usual
-    @EnvironmentObject var ws: Workspace
-    var body: some View {
-        SmallSheet(title: "Combine into One PDF", button: "Combine", ready: !name.isEmpty && !name.contains("/") && !list.isEmpty, go: go) {
-            Section { TextField("Name", text: $name).autocorrectionDisabled() }
-            Section {
-                ForEach(Array(list.enumerated()), id: \.element) { i, u in HStack { Text(PageRanges.handle(i)).font(.caption.monospaced().weight(.bold)).foregroundStyle(.secondary).frame(width: 24); Text(u.lastPathComponent).lineLimit(1).truncationMode(.middle) } }
-                    .onMove { list.move(fromOffsets: $0, toOffset: $1) }.onDelete { list.remove(atOffsets: $0) }
-            } header: { Text("Order") } footer: { Text("Drag to reorder.") }
-            Section {
-                TextField("All pages", text: $ranges).font(.body.monospaced()).autocorrectionDisabled().textInputAutocapitalization(.never)
-                Toggle("Take turns between ranges", isOn: $shuffle)
-                Toggle("Bookmark for each file", isOn: $marks)
-            } header: { Text("Pages") } footer: { Text("Like in pdftk: “A1-5 B Cend-1” or “A1-endeast”. Taking turns joins front and back scans: “A Bend-1”.") }
-            Section {
-                Picker("Pages per sheet", selection: $perSheet) { ForEach(PDFSheetLayout.counts, id: \.self) { Text("\($0)").tag($0) } }
-                if perSheet > 1 { Picker("Paper", selection: $paper) { ForEach(PDFSheetLayout.Paper.allCases, id: \.self) { Text($0.name).tag($0) } } }
-            }
-        }.environment(\.editMode, .constant(.active)).onAppear { if list.isEmpty { list = urls } }
-    }
-    private func go() {
-        let list = list, r = ranges, sh = shuffle, m = marks, layout = perSheet > 1 ? PDFSheetLayout(perSheet: perSheet, paper: paper) : nil, dst = FileNames.free(dir.appendingPathComponent(name + ".pdf"))
-        ws.jobs.run("Combining", { c in
-            let files = try list.map { u in try Item.kind(u.lastPathComponent, folder: false) == .image ? PDFFile(data: PDFImages.make([u])) : PDFFile(url: u) }
-            let parts = try PageRanges.parse(r, counts: files.map(\.pageCount)), pages = sh ? PageRanges.shuffle(parts) : parts.flatMap { $0 }
-            var d = try PDFTools.arrange(files, pages, titles: m ? list.map { FileNames.withoutExtension($0.lastPathComponent) } : nil, control: c)
-            if let layout { d = try PDFTools.sheets(PDFFile(data: d), layout, control: c) }
-            try d.write(to: dst, options: .atomic)
-            return .init(message: "Created “\(dst.lastPathComponent)” with \(pages.count) pages", made: [dst])
         })
     }
 }

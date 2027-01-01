@@ -144,7 +144,7 @@ import UniformTypeIdentifiers
 }
 
 enum PDFTool: String, Identifiable {
-    case ranges, split, numbers, watermark, stamp, picture, crop, form, attachments, details, protect, sheets, print
+    case ranges, split, numbers, watermark, stamp, picture, crop, form, attachments, details, protect, sheets, print, retext, redact
     var id: String { rawValue }
 }
 
@@ -227,6 +227,8 @@ struct PDFStudioView: View {
             }
             Section {
                 Button("Markup", systemImage: "pencil.tip.crop.circle") { startMarkup() }
+                Button("Edit Text…", systemImage: "character.cursor.ibeam") { tool = .retext }
+                Button("Redact…", systemImage: "rectangle.fill.on.rectangle.fill") { tool = .redact }
                 Button("Fill In Form…", systemImage: "list.bullet.rectangle") { tool = .form }
                 Button("Add Signature or Picture…", systemImage: "signature") { tool = .picture }
                 Button("Page Numbers…", systemImage: "number") { tool = .numbers }
@@ -319,10 +321,18 @@ struct Reader: View {
             }
     }
 }
+/// Asks the reader to show a page. Each one counts once, so the reader can be scrolled freely afterwards.
+struct PDFJump: Equatable { let id = UUID(); let page: Int }
 struct PDFKitView: UIViewRepresentable {
     let doc: PDFDocument
+    var jump: PDFJump?
+    final class C { var last: UUID? }
+    func makeCoordinator() -> C { C() }
     func makeUIView(context: Context) -> PDFView { let v = PDFView(); v.autoScales = true; v.displayMode = .singlePageContinuous; v.isFindInteractionEnabled = true; v.document = doc; return v }
-    func updateUIView(_ v: PDFView, context: Context) { if v.document !== doc { let p = v.currentPage.flatMap { v.document?.index(for: $0) }; v.document = doc; if let p, let q = doc.page(at: min(p, doc.pageCount - 1)) { v.go(to: q) } } }
+    func updateUIView(_ v: PDFView, context: Context) {
+        if v.document !== doc { let p = v.currentPage.flatMap { v.document?.index(for: $0) }; v.document = doc; if let p, let q = doc.page(at: min(p, doc.pageCount - 1)) { v.go(to: q) } }
+        if let jump, context.coordinator.last != jump.id { context.coordinator.last = jump.id; if let q = doc.page(at: min(jump.page, doc.pageCount - 1)) { v.go(to: q) } }
+    }
 }
 
 /// Apple's own Markup: drawing, highlighting, text, shapes and signatures.

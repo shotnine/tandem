@@ -292,7 +292,7 @@ import TandemCore
     struct ShareItems: Identifiable { let id = UUID(); let urls: [URL] }
     enum SheetKind: Identifiable {
         case compress([Item], Pane), extract([Item], Pane), convert([URL], URL), pdf(URL), print(URL), model(URL), text(URL), tags([URL]), info(Item), rename(Item, Pane), newFolder(Pane), password(Pane, () -> Void), jobs, settings, merge([URL], URL)
-        var isFull: Bool { switch self { case .pdf, .print, .text, .model: true; default: false } }
+        var isFull: Bool { switch self { case .pdf, .print, .merge, .text, .model: true; default: false } }
         var id: String {
             switch self { case .compress: "compress"; case .extract: "extract"; case .convert: "convert"; case .pdf(let u): "pdf" + u.path; case .print(let u): "print" + u.path; case .model(let u): "model" + u.path; case .text(let u): "text" + u.path; case .tags: "tags"; case .info(let i): "info" + i.id
             case .rename: "rename"; case .newFolder: "newFolder"; case .password: "password"; case .jobs: "jobs"; case .settings: "settings"; case .merge: "merge" }
