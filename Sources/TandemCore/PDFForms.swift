@@ -159,6 +159,12 @@ extension PDFTools {
     public static func flatten(_ f: PDFFile, control: JobControl? = nil) throws -> Data { try check(f); let (o, n) = PDFOutput.whole(f); return try flat(o, n, control) }
 
     private static func flat(_ out: PDFOutput, _ pages: [Int], _ control: JobControl?) throws -> Data {
+        drawNotes(out, pages)
+        var c = out.objects[out.root].dict!; c["AcroForm"] = nil; out.objects[out.root] = .dict(c)
+        return try out.data(control: control)
+    }
+    /// Makes filled-in fields and notes part of the page itself.
+    static func drawNotes(_ out: PDFOutput, _ pages: [Int]) {
         let r: (PDFObj?) -> PDFObj = { out.deref($0) }
         for n in pages {
             guard let annots = r(out.objects[n].dict?["Annots"]).array else { continue }
@@ -189,8 +195,6 @@ extension PDFTools {
             if !draw.isEmpty { out.wrap(page: n, under: "", over: draw) }
             var d = out.objects[n].dict!; d["Annots"] = keep.isEmpty ? nil : .array(keep); out.objects[n] = .dict(d)
         }
-        var c = out.objects[out.root].dict!; c["AcroForm"] = nil; out.objects[out.root] = .dict(c)
-        return try out.data(control: control)
     }
 
     // MARK: Form data files

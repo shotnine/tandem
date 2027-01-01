@@ -32,6 +32,10 @@ do {
         let f = try pdf(a[2]), how: PDFTools.Split = a[3] == "marks" ? .bookmarks : .every(Int(a[3])!)
         for p in try PDFTools.split(f, how) { try PDFTools.arrange([f], p.pages).write(to: u(a[1]).appendingPathComponent(p.name + ".pdf")) }
     case "stamp", "background": try save(PDFTools.stamp(pdf(a[2]), with: pdf(a[3]), under: a[0] == "background", each: a.count > 4))
+    case "sheets", "print":   // out in perSheet paper orientation [options] [ranges]; perSheet 0 prints pages as they are
+        let f = try pdf(a[2]), o = a.count > 6 ? a[6] : "", r = a.count > 7 ? try PageRanges.parse(a[7], counts: [f.pageCount]).flatMap { $0 } : nil
+        let l = PDFSheetLayout(perSheet: Int(a[3])!, paper: .init(rawValue: a[4])!, orientation: .init(rawValue: a[5])!, down: o.contains("down"), border: o.contains("border"), margin: o.contains("edge") ? 0 : 18)
+        try save(a[0] == "sheets" ? PDFTools.sheets(f, l, pages: r) : PDFTools.printable(f, a[3] == "0" ? nil : l, pages: r))
     case "text": try save(PDFTools.stampText(pdf(a[2]), PDFTextStamp(text: a[3], place: .init(rawValue: a[4])!, size: Double(a[5])!, opacity: Double(a[6])!)))
     case "crop": let n = a[3].split(separator: ",").map { Double($0)! }; try save(PDFTools.crop(pdf(a[2]), left: n[0], top: n[1], right: n[2], bottom: n[3]))
     case "image": try save(PDFTools.placeImage(pdf(a[2]), page: 0, rgb: Data((0..<100).flatMap { _ in [255, 0, 0] as [UInt8] }), alpha: Data(repeating: 128, count: 100), width: 10, height: 10, x: 50, y: 60, w: 100, h: 40))

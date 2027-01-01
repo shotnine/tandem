@@ -22,6 +22,8 @@ struct PDFToolSheet: View {
         case .attachments: AttachmentsTool(pdf: pdf)
         case .details: DetailsTool(pdf: pdf)
         case .protect: ProtectTool(pdf: pdf)
+        case .sheets: SheetsTool(pdf: pdf, printing: false)
+        case .print: SheetsTool(pdf: pdf, printing: true)
         }
     }
 }

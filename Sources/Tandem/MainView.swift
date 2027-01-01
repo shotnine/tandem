@@ -225,7 +225,16 @@ struct PaneView: View {
         } else if grid {
             ScrollView { LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 8)], spacing: 12) { ForEach(list) { i in row(i) } }.padding(10) }.refreshable { await pane.pull() }
         } else {
-            ScrollView { LazyVStack(spacing: 0) { ForEach(list) { i in row(i); Divider().padding(.leading, 58) } }.padding(.bottom, 24) }.refreshable { await pane.pull() }
+            // A real list, for the system's swipe to delete.
+            List(list) { i in
+                row(i).listRowInsets(EdgeInsets()).listRowBackground(Color.clear).alignmentGuide(.listRowSeparatorLeading) { _ in 58 }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: pane.folder != nil) {
+                        // A long swipe only deletes where it can be undone: not in archives or Recently Deleted.
+                        if pane.canWrite || pane.location == .trash { Button("Delete", systemImage: "trash", role: .destructive) { ws.activate(pane); ws.delete([i], in: pane) } }
+                    }
+                    .swipeActions(edge: .leading) { if pane.location == .trash { Button("Put Back", systemImage: "arrow.uturn.backward") { ws.restore([i], in: pane) }.tint(.blue) } }
+            }
+            .listStyle(.plain).scrollContentBackground(.hidden).contentMargins(.bottom, 24, for: .scrollContent).refreshable { await pane.pull() }
         }
     }
     private func row(_ i: Item) -> some View {
@@ -398,6 +407,7 @@ struct FileActions: View {
             if files.count == items.count, !Converter.targets(urls).isEmpty { Button("Convert…", systemImage: "arrow.triangle.2.circlepath") { ws.sheet = .convert(urls, dir) } }
             if files.count == items.count, items.allSatisfy({ Metadata.canEdit($0) }) { Button("Edit Metadata…", systemImage: "tag") { ws.sheet = .tags(urls) } }
             if items.count > 1, items.allSatisfy({ $0.kind == .pdf || $0.kind == .image }) { Button("Combine into One PDF…", systemImage: "doc.on.doc.fill") { ws.sheet = .merge(urls, dir) } }
+            if items.count == 1, items[0].kind == .pdf { Button("Print…", systemImage: "printer") { ws.sheet = .print(urls[0]) } }
             if items.count == 1, items[0].kind == .pdf || items[0].kind == .text { Button("Quick Look", systemImage: "eye") { ws.preview = urls[0] } }
         }
     }

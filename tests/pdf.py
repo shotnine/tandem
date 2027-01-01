@@ -92,6 +92,33 @@ def stamp():
     for r in ["east", "south", "west"]:
         run("cat", f"r{r}.pdf", "1" + r, "a.pdf"); run("background", f"s{r}.pdf", f"r{r}.pdf", "st.pdf"); valid(f"s{r}.pdf")
         x, y = (40, 560) if r == "south" else (190, 385); assert pixel(f"s{r}.pdf", x, y) == (255, 0, 0), (r, pixel(f"s{r}.pdf", x, y))
+def sheets():
+    def box(p, n=0): return [round(float(x)) for x in Open(p).pages[n].MediaBox][2:]
+    def at(p, page=1):   # where each word starts, from the top left
+        import re; return {m[2]: (float(m[0]), float(m[1])) for m in re.findall(r'xMin="([\d.]+)" yMin="([\d.]+)"[^>]*>(\w+)<', sh("pdftotext", "-bbox", "-f", page, "-l", page, p, "-"))}
+    run("sheets", "n2.pdf", "a.pdf", 2, "letter", "automatic"); valid("n2.pdf"); p = pages("n2.pdf"); assert len(p) == 5 and box("n2.pdf") == [792, 612], (p, box("n2.pdf")); w = at("n2.pdf"); assert w["1"][0] < 396 < w["2"][0] and abs(w["1"][1] - w["2"][1]) < 1, w
+    assert [x for s in p for x in s.split() if x != "Alpha"] == [str(i) for i in range(1, 10)]
+    run("sheets", "n4.pdf", "a.pdf", 4, "a4", "automatic", "border"); valid("n4.pdf"); assert len(pages("n4.pdf")) == 3 and box("n4.pdf") == [595, 842]; w = at("n4.pdf"); assert w["1"][1] == w["2"][1] < w["3"][1] and w["1"][0] == w["3"][0] < w["2"][0], w
+    run("sheets", "nd.pdf", "a.pdf", 4, "a4", "portrait", "down"); w = at("nd.pdf"); assert w["1"][0] == w["2"][0] < w["3"][0] and w["1"][1] == w["3"][1] < w["2"][1], w
+    run("sheets", "nl.pdf", "a.pdf", 2, "letter", "portrait"); assert box("nl.pdf") == [612, 792]
+    run("sheets", "nr.pdf", "a.pdf", 2, "letter", "automatic", "-", "9 1 9"); assert pages("nr.pdf") == ["Alpha 9 Alpha 1", "Alpha 9"]
+    for n in [1, 3, 6, 8, 9, 12, 16]: run("sheets", f"n{n}.pdf", "a.pdf", n, "legal", "automatic"); valid(f"n{n}.pdf"); assert len(pages(f"n{n}.pdf")) == -(-9 // n), n
+    with Open("n2.pdf").open_outline() as o: assert o.root, "bookmarks are gone"
+    assert os.path.getsize("n2.pdf") < os.path.getsize("a.pdf") * 2 and len([1 for x in Open("n2.pdf").objects if isinstance(x, Dictionary) and x.get("/Type") == "/Page"]) == 5, "old pages came along"
+    # Same size paper and no margin must look exactly like the page; turned pages must stand upright.
+    c = canvas.Canvas("lt.pdf", pagesize=(612, 792)); c.setFillColorRGB(1, 0, 0); c.rect(0, 752, 80, 40, fill=1, stroke=0); c.drawString(200, 300, "Hello"); c.linkURL("https://example.com", (200, 290, 260, 320)); c.showPage(); c.save()
+    run("sheets", "l1.pdf", "lt.pdf", 1, "letter", "automatic", "edge"); valid("l1.pdf"); assert shot("l1.pdf") == shot("lt.pdf"); a = Open("l1.pdf").pages[0].Annots; assert str(a[0].A.URI) == "https://example.com" and abs(float(a[0].Rect[0]) - 200) < .1
+    for r in ["east", "south", "west"]:
+        run("cat", f"l{r}.pdf", "1" + r, "lt.pdf"); run("sheets", f"m{r}.pdf", f"l{r}.pdf", 1, "letter", "automatic", "edge"); assert shot(f"m{r}.pdf") == shot(f"l{r}.pdf"), r
+        run("sheets", f"k{r}.pdf", "lt.pdf", 1, "letter", "automatic", "edge", "1" + r); assert shot(f"k{r}.pdf") == shot(f"l{r}.pdf"), r
+    run("crop", "lc.pdf", "lt.pdf", "20,10,0,0"); run("sheets", "lc2.pdf", "lc.pdf", 2, "letter", "automatic"); valid("lc2.pdf")
+    run("fill", "nf.pdf", "f.pdf", "keep", "who=Zoe Smith"); run("sheets", "nf2.pdf", "nf.pdf", 2, "letter", "automatic"); valid("nf2.pdf"); assert "Zoe Smith" in pages("nf2.pdf")[0] and "second" in pages("nf2.pdf")[0]
+    for x in ["a-os.pdf", "a-aes256.pdf@ow", "a-rc128.pdf@ow"]: run("sheets", "ne.pdf", x, 4, "letter", "automatic"); valid("ne.pdf"); assert "Alpha 1" in pages("ne.pdf")[0]
+    with pikepdf.open("a.pdf") as d:
+        for n, ok in [("yes", True), ("no", False)]: d.save(f"pr-{n}.pdf", encryption=pikepdf.Encryption(user="us", owner="ow", R=6, allow=pikepdf.Permissions(extract=False, modify_assembly=False, modify_other=False, modify_annotation=False, modify_form=False, print_lowres=ok, print_highres=ok)))
+    run("print", "p0.pdf", "pr-yes.pdf@us", 0, "letter", "automatic"); assert pages("p0.pdf") == A(*range(1, 10)); run("print", "p2.pdf", "pr-yes.pdf@us", 2, "letter", "automatic"); assert len(pages("p2.pdf")) == 5
+    run("print", "p3.pdf", "a.pdf", 0, "letter", "automatic", "-", "2-3"); assert pages("p3.pdf") == A(2, 3)
+    run("print", "no.pdf", "pr-no.pdf@us", 2, "letter", "automatic", fail=True); run("print", "ok2.pdf", "pr-no.pdf@ow", 2, "letter", "automatic"); run("sheets", "no.pdf", "pr-yes.pdf@us", 2, "letter", "automatic", fail=True)
 def text():
     run("text", "n.pdf", "a.pdf", "Page {page} of {pages}", "bottom", 11, 1); valid("n.pdf"); assert pages("n.pdf")[3] == "Alpha 4 Page 4 of 9"
     run("text", "w.pdf", "a.pdf", "CONFIDENTIAL é", "diagonal", 50, .3); valid("w.pdf"); assert shot("w.pdf") != shot("a.pdf"); run("text", "x.pdf", "a.pdf", "日本", "top", 9, 1, fail=True)
@@ -133,6 +160,6 @@ def go(t):
     try: t(); return f"ok   {t.__name__}"
     except Exception as e: return f"FAIL {t.__name__}: {type(e).__name__} {e}\n     line {traceback.extract_tb(e.__traceback__)[1].lineno}"
 with ThreadPoolExecutor(6) as ex:
-    for r in ex.map(go, [cat, objstm, small, turn, shuffle, links, marks, resave, unlock, protect, burst, stamp, text, image, crop, info, attach, forms, broken, fuzz]):
+    for r in ex.map(go, [cat, objstm, small, turn, shuffle, links, marks, resave, unlock, protect, burst, stamp, sheets, text, image, crop, info, attach, forms, broken, fuzz]):
         print(r); bad |= r.startswith("FAIL")
 print("files:", W); sys.exit(bad)

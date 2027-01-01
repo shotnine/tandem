@@ -144,7 +144,7 @@ import UniformTypeIdentifiers
 }
 
 enum PDFTool: String, Identifiable {
-    case ranges, split, numbers, watermark, stamp, picture, crop, form, attachments, details, protect
+    case ranges, split, numbers, watermark, stamp, picture, crop, form, attachments, details, protect, sheets, print
     var id: String { rawValue }
 }
 
@@ -161,7 +161,8 @@ struct PDFStudioView: View {
     @State private var insert = false
     @State private var markup: MarkupFile?
     @State private var columns = 110.0
-    init(url: URL) { _pdf = StateObject(wrappedValue: PDFStudio(url)) }
+    private let printFirst: Bool
+    init(url: URL, printFirst: Bool = false) { _pdf = StateObject(wrappedValue: PDFStudio(url)); self.printFirst = printFirst }
 
     var body: some View {
         NavigationStack {
@@ -178,6 +179,7 @@ struct PDFStudioView: View {
             .disabled(pdf.busy)
         }
         .task { await pdf.load() }
+        .onChange(of: pdf.loaded) { if pdf.loaded, printFirst { tool = .print } }
         .sheet(item: $tool) { PDFToolSheet(tool: $0, pdf: pdf) }
         .fullScreenCover(item: $markup) { m in MarkupView(url: m.url) { pdf.take($0) }.ignoresSafeArea() }
         .fileImporter(isPresented: $insert, allowedContentTypes: [.pdf, .image], allowsMultipleSelection: true) { r in if case .success(let u) = r { add(u) } }
@@ -213,6 +215,7 @@ struct PDFStudioView: View {
     }
     private var toolsMenu: some View {
         Menu {
+            Button("Print…", systemImage: "printer") { tool = .print }
             Section(pdf.selection.isEmpty ? "All pages" : "\(pdf.selection.count) selected") {
                 Button("Turn Right", systemImage: "rotate.right") { pdf.rotate(90) }; Button("Turn Left", systemImage: "rotate.left") { pdf.rotate(270) }
                 if !pdf.selection.isEmpty { Button("Duplicate Pages", systemImage: "plus.square.on.square") { pdf.duplicate() }; Button("Extract to New PDF", systemImage: "arrow.up.doc") { extract() } }
@@ -220,6 +223,7 @@ struct PDFStudioView: View {
                 Button("Reverse Order", systemImage: "arrow.up.arrow.down") { pdf.reverse() }
                 Button("Arrange by Ranges…", systemImage: "list.number") { tool = .ranges }
                 Button("Split into Files…", systemImage: "scissors") { tool = .split }
+                Button("Pages per Sheet…", systemImage: "rectangle.split.2x2") { tool = .sheets }
             }
             Section {
                 Button("Markup", systemImage: "pencil.tip.crop.circle") { startMarkup() }

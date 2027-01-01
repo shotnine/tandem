@@ -11,6 +11,7 @@ struct SheetContent: View {
         case .convert(let u, let d): ConvertSheet(urls: u, dir: d)
         case .merge(let u, let d): MergeSheet(urls: u, dir: d)
         case .pdf(let u): PDFStudioView(url: u).interactiveDismissDisabled()
+        case .print(let u): PDFStudioView(url: u, printFirst: true).interactiveDismissDisabled()
         case .model(let u): ModelView(url: u)
         case .text(let u): TextEditorView(url: u)
         case .tags(let u): MetadataView(urls: u)
@@ -248,6 +249,8 @@ struct MergeSheet: View {
     @State private var marks = true
     @State private var shuffle = false
     @State private var ranges = ""
+    @State private var perSheet = 1
+    @AppStorage("paper") private var paper = PDFSheetLayout.Paper.usual
     @EnvironmentObject var ws: Workspace
     var body: some View {
         SmallSheet(title: "Combine into One PDF", button: "Combine", ready: !name.isEmpty && !name.contains("/") && !list.isEmpty, go: go) {
@@ -261,14 +264,20 @@ struct MergeSheet: View {
                 Toggle("Take turns between ranges", isOn: $shuffle)
                 Toggle("Bookmark for each file", isOn: $marks)
             } header: { Text("Pages") } footer: { Text("Like in pdftk: “A1-5 B Cend-1” or “A1-endeast”. Taking turns joins front and back scans: “A Bend-1”.") }
+            Section {
+                Picker("Pages per sheet", selection: $perSheet) { ForEach(PDFSheetLayout.counts, id: \.self) { Text("\($0)").tag($0) } }
+                if perSheet > 1 { Picker("Paper", selection: $paper) { ForEach(PDFSheetLayout.Paper.allCases, id: \.self) { Text($0.name).tag($0) } } }
+            }
         }.environment(\.editMode, .constant(.active)).onAppear { if list.isEmpty { list = urls } }
     }
     private func go() {
-        let list = list, r = ranges, sh = shuffle, m = marks, dst = FileNames.free(dir.appendingPathComponent(name + ".pdf"))
+        let list = list, r = ranges, sh = shuffle, m = marks, layout = perSheet > 1 ? PDFSheetLayout(perSheet: perSheet, paper: paper) : nil, dst = FileNames.free(dir.appendingPathComponent(name + ".pdf"))
         ws.jobs.run("Combining", { c in
             let files = try list.map { u in try Item.kind(u.lastPathComponent, folder: false) == .image ? PDFFile(data: PDFImages.make([u])) : PDFFile(url: u) }
             let parts = try PageRanges.parse(r, counts: files.map(\.pageCount)), pages = sh ? PageRanges.shuffle(parts) : parts.flatMap { $0 }
-            try PDFTools.arrange(files, pages, titles: m ? list.map { FileNames.withoutExtension($0.lastPathComponent) } : nil, control: c).write(to: dst, options: .atomic)
+            var d = try PDFTools.arrange(files, pages, titles: m ? list.map { FileNames.withoutExtension($0.lastPathComponent) } : nil, control: c)
+            if let layout { d = try PDFTools.sheets(PDFFile(data: d), layout, control: c) }
+            try d.write(to: dst, options: .atomic)
             return .init(message: "Created “\(dst.lastPathComponent)” with \(pages.count) pages", made: [dst])
         })
     }
